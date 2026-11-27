@@ -2,22 +2,23 @@ const TOKEN_KEY = 'memora_auth_token';
 
 // Auth elements
 const authView = document.getElementById('auth-view');
+const loadingView = document.getElementById('loading-view');
 const appView = document.getElementById('app-view');
 const userBar = document.getElementById('user-bar');
 const userGreeting = document.getElementById('user-greeting');
 const signoutBtn = document.getElementById('signout-btn');
 
-const phoneForm = document.getElementById('phone-form');
-const authName = document.getElementById('auth-name');
+const authTabs = document.querySelectorAll('.auth-tab');
+const authForm = document.getElementById('auth-form');
+const authIdentifier = document.getElementById('auth-identifier');
+const authUsername = document.getElementById('auth-username');
+const authEmail = document.getElementById('auth-email');
 const authPhone = document.getElementById('auth-phone');
-const phoneError = document.getElementById('phone-error');
-const sendOtpBtn = document.getElementById('send-otp-btn');
-
-const otpForm = document.getElementById('otp-form');
-const otpInfo = document.getElementById('otp-info');
-const authOtp = document.getElementById('auth-otp');
-const otpError = document.getElementById('otp-error');
-const backPhoneBtn = document.getElementById('back-phone-btn');
+const authPassword = document.getElementById('auth-password');
+const authError = document.getElementById('auth-error');
+const authSubmitBtn = document.getElementById('auth-submit-btn');
+const authBtnLabel = authSubmitBtn.querySelector('.btn-label');
+const authSpinner = authSubmitBtn.querySelector('.spinner');
 
 // Task elements
 const taskForm = document.getElementById('task-form');
@@ -43,8 +44,8 @@ const locStatus = document.getElementById('loc-status');
 const notifDot = document.getElementById('notif-dot');
 const notifStatus = document.getElementById('notif-status');
 
+let authMode = 'login';
 let authToken = localStorage.getItem(TOKEN_KEY) || '';
-let pendingPhone = '';
 let tasks = [];
 let currentFilter = 'all';
 let userCoords = null;
@@ -64,85 +65,105 @@ async function api(path, options = {}) {
     return data;
 }
 
+function setAuthLoading(isLoading) {
+    authSubmitBtn.disabled = isLoading;
+    authSpinner.classList.toggle('hidden', !isLoading);
+    if (isLoading) {
+        authBtnLabel.textContent = authMode === 'signup' ? 'Creating account...' : 'Logging in...';
+    } else {
+        authBtnLabel.textContent = authMode === 'signup' ? 'Sign Up' : 'Log In';
+    }
+}
+
 function showAuthView() {
+    loadingView.classList.add('hidden');
     authView.classList.remove('hidden');
     appView.classList.add('hidden');
     userBar.classList.add('hidden');
 }
 
+function showLoadingView() {
+    authView.classList.add('hidden');
+    appView.classList.add('hidden');
+    loadingView.classList.remove('hidden');
+}
+
 function showAppView(user) {
+    loadingView.classList.add('hidden');
     authView.classList.add('hidden');
     appView.classList.remove('hidden');
     userBar.classList.remove('hidden');
-    userGreeting.textContent = `Hi, ${user.name}`;
+    userGreeting.textContent = `Hi, ${user.username}`;
 }
 
-phoneForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    phoneError.classList.add('hidden');
+authTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+        authMode = tab.dataset.mode;
+        authTabs.forEach((t) => t.classList.remove('active'));
+        tab.classList.add('active');
 
-    const phone = authPhone.value.trim();
-    const name = authName.value.trim();
-    if (!phone) return;
+        const isSignup = authMode === 'signup';
+        authIdentifier.classList.toggle('hidden', isSignup);
+        authIdentifier.required = !isSignup;
 
-    sendOtpBtn.disabled = true;
-    sendOtpBtn.textContent = 'Sending code...';
+        authUsername.classList.toggle('hidden', !isSignup);
+        authUsername.required = isSignup;
 
-    try {
-        await api('/api/auth/request-otp', {
-            method: 'POST',
-            body: JSON.stringify({ name, phone })
-        });
+        authEmail.classList.toggle('hidden', !isSignup);
+        authEmail.required = isSignup;
 
-        pendingPhone = phone;
-        otpInfo.textContent = `A verification code has been sent on WhatsApp to ${phone}. Enter it below:`;
-        phoneForm.classList.add('hidden');
-        otpForm.classList.remove('hidden');
-        authOtp.focus();
-    } catch (err) {
-        phoneError.textContent = err.message;
-        phoneError.classList.remove('hidden');
-    } finally {
-        sendOtpBtn.disabled = false;
-        sendOtpBtn.textContent = 'Send Code on WhatsApp';
-    }
+        authPhone.classList.toggle('hidden', !isSignup);
+        authPhone.required = isSignup;
+
+        authPassword.autocomplete = isSignup ? 'new-password' : 'current-password';
+        authBtnLabel.textContent = isSignup ? 'Sign Up' : 'Log In';
+        authError.classList.add('hidden');
+    });
 });
 
-otpForm.addEventListener('submit', async (e) => {
+authForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    otpError.classList.add('hidden');
-
-    const code = authOtp.value.trim();
-    if (!code) return;
+    authError.classList.add('hidden');
+    setAuthLoading(true);
 
     try {
-        const data = await api('/api/auth/verify-otp', {
+        const endpoint = authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login';
+        const payload = authMode === 'signup'
+            ? {
+                username: authUsername.value.trim(),
+                email: authEmail.value.trim(),
+                phone: authPhone.value.trim(),
+                password: authPassword.value
+            }
+            : {
+                identifier: authIdentifier.value.trim(),
+                password: authPassword.value
+            };
+
+        const data = await api(endpoint, {
             method: 'POST',
-            body: JSON.stringify({ phone: pendingPhone, code })
+            body: JSON.stringify(payload)
         });
 
         authToken = data.token;
         localStorage.setItem(TOKEN_KEY, authToken);
+        authForm.reset();
 
-        phoneForm.reset();
-        otpForm.reset();
-        otpForm.classList.add('hidden');
-        phoneForm.classList.remove('hidden');
+        showLoadingView();
+        await Promise.all([
+            loadTasks(),
+            new Promise((resolve) => setTimeout(resolve, 600))
+        ]);
 
         showAppView(data.user);
-        await loadTasks();
         updateNotificationUI();
         requestPermissions();
     } catch (err) {
-        otpError.textContent = err.message;
-        otpError.classList.remove('hidden');
+        authError.textContent = err.message;
+        authError.classList.remove('hidden');
+    } finally {
+        setAuthLoading(false);
     }
-});
-
-backPhoneBtn.addEventListener('click', () => {
-    otpForm.classList.add('hidden');
-    phoneForm.classList.remove('hidden');
-    otpError.classList.add('hidden');
 });
 
 signoutBtn.addEventListener('click', async () => {
@@ -486,10 +507,12 @@ async function init() {
         return;
     }
 
+    showLoadingView();
+
     try {
         const data = await api('/api/auth/me');
-        showAppView(data.user);
         await loadTasks();
+        showAppView(data.user);
         updateNotificationUI();
         requestPermissions();
     } catch {

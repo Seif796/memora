@@ -6,7 +6,6 @@ const os = require('node:os');
 const db = require('./db');
 const {
     initWhatsApp,
-    sendWhatsAppCode,
     getWhatsAppStatus,
     normalizePhone
 } = require('./whatsapp');
@@ -68,6 +67,30 @@ function readBody(req) {
     });
 }
 
+function hashPassword(password) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+    return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+    const [salt, key] = String(storedHash || '').split(':');
+    if (!salt || !key) return false;
+    const derived = crypto.scryptSync(password, salt, 64);
+    const keyBuf = Buffer.from(key, 'hex');
+    if (derived.length !== keyBuf.length) return false;
+    return crypto.timingSafeEqual(derived, keyBuf);
+}
+
+function publicUser(user) {
+    return {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        phone: user.phone
+    };
+}
+
 function getAuthUser(req) {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
@@ -77,7 +100,8 @@ function getAuthUser(req) {
     const session = data.sessions.find((s) => s.token === token);
     if (!session) return null;
 
-    return data.users.find((u) => u.id === session.userId) || null;
+    const user = data.users.find((u) => u.id === session.userId);
+    return user ? publicUser(user) : null;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -103,77 +127,81 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, getWhatsAppStatus());
     }
 
-    // Step 1: Request WhatsApp OTP
-    if (req.method === 'POST' && pathname === '/api/auth/request-otp') {
+    // Sign Up (username, email, phone, password)
+    if (req.method === 'POST' && pathname === '/api/auth/signup') {
         try {
             const body = await readBody(req);
-            const phone = normalizePhone(body.phone);
-            const name = String(body.name || '').trim();
+            const username = String(body.username || '').trim();
+            const email = String(body.email || '').trim().toLowerCase();
+            const phone = normalizePhone(body.phone || '');
+            const password = String(body.password || '');
 
-            if (phone.length < 10) {
-                return sendJson(res, 400, { error: 'Please enter a valid phone number' });
+            if (!username || !email || phone.length < 10 || password.length < 4) {
+                return sendJson(res, 400, {
+                    error: 'Please enter a valid username, email, phone number, and password (min 4 characters)'
+                });
             }
 
             const data = db.readDb();
-            const existingUser = data.users.find((u) => u.phone === phone);
-            if (!existingUser && !name) {
-                return sendJson(res, 400, { error: 'Please enter your name for new accounts' });
+            const emailExists = data.users.some((u) => u.email === email);
+            if (emailExists) {
+                return sendJson(res, 409, { error: 'This email is already registered' });
             }
 
-            const code = String(crypto.randomInt(100000, 999999));
-            const expiresAt = Date.now() + 5 * 60 * 1000;
+            const usernameExists = data.users.some(
+                (u) => u.username && u.username.toLowerCase() === username.toLowerCase()
+            );
+            if (usernameExists) {
+                return sendJson(res, 409, { error: 'This username is already taken' });
+            }
 
-            await sendWhatsAppCode(phone, code);
+            const newUser = {
+                id: Date.now(),
+                username,
+                email,
+                phone,
+                passwordHash: hashPassword(password),
+                createdAt: new Date().toISOString()
+            };
 
-            data.otps = data.otps.filter((o) => o.phone !== phone);
-            data.otps.push({ phone, name: name || (existingUser ? existingUser.name : 'User'), code, expiresAt });
+            data.users.push(newUser);
+            const token = crypto.randomBytes(24).toString('hex');
+            data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
             db.writeDb(data);
 
-            return sendJson(res, 200, {
-                ok: true,
-                message: 'Verification code sent to your WhatsApp'
-            });
+            return sendJson(res, 201, { token, user: publicUser(newUser) });
         } catch (err) {
-            return sendJson(res, 500, { error: err.message });
+            return sendJson(res, 400, { error: err.message });
         }
     }
 
-    // Step 2: Verify WhatsApp OTP & Sign In
-    if (req.method === 'POST' && pathname === '/api/auth/verify-otp') {
+    // Log In (email or username + password)
+    if (req.method === 'POST' && pathname === '/api/auth/login') {
         try {
             const body = await readBody(req);
-            const phone = normalizePhone(body.phone);
-            const code = String(body.code || '').trim();
+            const identifier = String(body.identifier || '').trim().toLowerCase();
+            const password = String(body.password || '');
+
+            if (!identifier || !password) {
+                return sendJson(res, 400, { error: 'Please enter your email/username and password' });
+            }
 
             const data = db.readDb();
-            const otpEntry = data.otps.find((o) => o.phone === phone);
+            const user = data.users.find(
+                (u) =>
+                    u.email === identifier ||
+                    (u.username && u.username.toLowerCase() === identifier)
+            );
 
-            if (!otpEntry || otpEntry.expiresAt < Date.now()) {
-                return sendJson(res, 400, { error: 'Verification code expired or not found' });
+            if (!user || !verifyPassword(password, user.passwordHash)) {
+                return sendJson(res, 401, { error: 'Invalid email/username or password' });
             }
-
-            if (otpEntry.code !== code) {
-                return sendJson(res, 401, { error: 'Incorrect verification code' });
-            }
-
-            let user = data.users.find((u) => u.phone === phone);
-            if (!user) {
-                user = {
-                    id: Date.now(),
-                    name: otpEntry.name,
-                    phone,
-                    createdAt: new Date().toISOString()
-                };
-                data.users.push(user);
-            }
-
-            data.otps = data.otps.filter((o) => o.phone !== phone);
 
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
             db.writeDb(data);
 
-            return sendJson(res, 200, { token, user });
+            return sendJson(res, 200, { token, user: publicUser(user) });
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
         }
@@ -284,5 +312,7 @@ server.listen(PORT, () => {
     getLocalIPs().forEach((ip) => {
         console.log(`Network access: http://${ip}:${PORT}`);
     });
-    initWhatsApp();
+    if (process.env.ENABLE_WHATSAPP === 'true') {
+        initWhatsApp();
+    }
 });

@@ -109,27 +109,30 @@ h1 {
     margin: 24px auto;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 18px;
 }
 
-.auth-header h2 {
-    font-size: 1.35rem;
-    color: var(--text);
+.auth-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    background: #14171d;
+    padding: 5px;
+    border-radius: 12px;
 }
 
-.auth-subtext {
-    font-size: 0.9rem;
+.auth-tab {
+    background: transparent;
     color: var(--muted);
-    margin-top: 4px;
+    padding: 10px;
+    border-radius: 9px;
+    font-weight: 600;
+    font-size: 0.95rem;
 }
 
-.otp-info {
-    font-size: 0.92rem;
+.auth-tab.active {
+    background: rgba(79, 195, 247, 0.16);
     color: var(--accent);
-    background: rgba(79, 195, 247, 0.1);
-    border: 1px solid var(--border);
-    padding: 10px 12px;
-    border-radius: 10px;
 }
 
 .auth-form {
@@ -165,6 +168,42 @@ h1 {
 .auth-error {
     color: var(--danger);
     font-size: 0.88rem;
+}
+
+.loading-card {
+    max-width: 360px;
+    width: 100%;
+    margin: 40px auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 32px 24px;
+    color: var(--muted);
+}
+
+.spinner {
+    width: 18px;
+    height: 18px;
+    border: 2.5px solid rgba(11, 22, 32, 0.25);
+    border-top-color: #0b1620;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    display: inline-block;
+}
+
+.spinner.lg {
+    width: 36px;
+    height: 36px;
+    border-width: 3px;
+    border-color: rgba(79, 195, 247, 0.2);
+    border-top-color: var(--accent);
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
 }
 
 /* Stats */
@@ -267,7 +306,12 @@ button {
     transition: transform 0.15s ease, background-color 0.2s ease;
 }
 
-button:active {
+button:disabled {
+    opacity: 0.75;
+    cursor: not-allowed;
+}
+
+button:active:not(:disabled) {
     transform: translateY(1px);
 }
 
@@ -279,9 +323,13 @@ button:active {
     padding: 12px 22px;
     border-radius: 12px;
     box-shadow: 0 8px 20px rgba(79, 195, 247, 0.25);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
 }
 
-.btn-primary:hover {
+.btn-primary:hover:not(:disabled) {
     filter: brightness(1.07);
 }
 
