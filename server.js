@@ -128,7 +128,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, getWhatsAppStatus());
     }
 
-    // Sign Up (username, email, phone, password)
+    // Sign Up (username, email, phone, password) -> sends WhatsApp OTP
     if (req.method === 'POST' && pathname === '/api/auth/signup') {
         try {
             const body = await readBody(req);
@@ -144,15 +144,10 @@ const server = http.createServer(async (req, res) => {
             }
 
             const data = db.readDb();
-            const emailExists = data.users.some((u) => u.email === email);
-            if (emailExists) {
+            if (data.users.some((u) => u.email === email)) {
                 return sendJson(res, 409, { error: 'This email is already registered' });
             }
-
-            const usernameExists = data.users.some(
-                (u) => u.username && u.username.toLowerCase() === username.toLowerCase()
-            );
-            if (usernameExists) {
+            if (data.users.some((u) => u.username && u.username.toLowerCase() === username.toLowerCase())) {
                 return sendJson(res, 409, { error: 'This username is already taken' });
             }
 
@@ -166,22 +161,27 @@ const server = http.createServer(async (req, res) => {
             };
 
             data.users.push(newUser);
-            const token = crypto.randomBytes(24).toString('hex');
-            data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
+            const code = String(crypto.randomInt(100000, 999999));
+            data.otps = data.otps.filter((o) => o.phone !== phone);
+            data.otps.push({ phone, userId: newUser.id, code, expiresAt: Date.now() + 5 * 60 * 1000 });
             db.writeDb(data);
 
-            sendWhatsAppMessage(
-                newUser.phone,
-                `Welcome to Memora, ${newUser.username}! Your account is ready.`
-            ).catch(() => {});
+            const sent = await sendWhatsAppMessage(
+                phone,
+                `Your Memora verification code is: ${code}\nValid for 5 minutes.`
+            ).catch(() => false);
 
-            return sendJson(res, 201, { token, user: publicUser(newUser) });
+            if (!sent) {
+                console.log(`[OTP] WhatsApp not linked yet. Verification code for ${phone}: ${code}`);
+            }
+
+            return sendJson(res, 201, { requiresOtp: true, phone });
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
         }
     }
 
-    // Log In (email or username + password)
+    // Log In (email or username + password) -> sends WhatsApp OTP
     if (req.method === 'POST' && pathname === '/api/auth/login') {
         try {
             const body = await readBody(req);
@@ -203,6 +203,49 @@ const server = http.createServer(async (req, res) => {
                 return sendJson(res, 401, { error: 'Invalid email/username or password' });
             }
 
+            const code = String(crypto.randomInt(100000, 999999));
+            data.otps = data.otps.filter((o) => o.phone !== user.phone);
+            data.otps.push({ phone: user.phone, userId: user.id, code, expiresAt: Date.now() + 5 * 60 * 1000 });
+            db.writeDb(data);
+
+            const sent = await sendWhatsAppMessage(
+                user.phone,
+                `Your Memora login code is: ${code}\nValid for 5 minutes.`
+            ).catch(() => false);
+
+            if (!sent) {
+                console.log(`[OTP] WhatsApp not linked yet. Login code for ${user.phone}: ${code}`);
+            }
+
+            return sendJson(res, 200, { requiresOtp: true, phone: user.phone });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
+    // Verify 6-digit OTP
+    if (req.method === 'POST' && pathname === '/api/auth/verify-otp') {
+        try {
+            const body = await readBody(req);
+            const phone = normalizePhone(body.phone || '');
+            const code = String(body.code || '').trim();
+
+            const data = db.readDb();
+            const otpEntry = data.otps.find((o) => o.phone === phone);
+
+            if (!otpEntry || otpEntry.expiresAt < Date.now()) {
+                return sendJson(res, 400, { error: 'Verification code expired or not found' });
+            }
+            if (otpEntry.code !== code) {
+                return sendJson(res, 401, { error: 'Incorrect verification code' });
+            }
+
+            const user = data.users.find((u) => u.id === otpEntry.userId);
+            if (!user) {
+                return sendJson(res, 404, { error: 'User not found' });
+            }
+
+            data.otps = data.otps.filter((o) => o.phone !== phone);
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
             db.writeDb(data);

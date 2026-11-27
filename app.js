@@ -19,6 +19,11 @@ const authError = document.getElementById('auth-error');
 const authSubmitBtn = document.getElementById('auth-submit-btn');
 const authBtnLabel = authSubmitBtn.querySelector('.btn-label');
 const authSpinner = authSubmitBtn.querySelector('.spinner');
+const otpForm = document.getElementById('otp-form');
+const otpInfo = document.getElementById('otp-info');
+const authOtp = document.getElementById('auth-otp');
+const otpError = document.getElementById('otp-error');
+const backAuthBtn = document.getElementById('back-auth-btn');
 
 // Task elements
 const taskForm = document.getElementById('task-form');
@@ -46,6 +51,7 @@ const notifStatus = document.getElementById('notif-status');
 
 let authMode = 'login';
 let authToken = localStorage.getItem(TOKEN_KEY) || '';
+let pendingOtpPhone = '';
 let tasks = [];
 let currentFilter = 'all';
 let userCoords = null;
@@ -107,10 +113,11 @@ function localApi(path, options = {}) {
         users.push(user);
         localStorage.setItem('memora_local_users', JSON.stringify(users));
 
-        const token = 'local_' + Math.random().toString(36).slice(2);
-        sessions[token] = user.id;
-        localStorage.setItem('memora_local_sessions', JSON.stringify(sessions));
-        return { token, user: { id: user.id, username, email, phone } };
+        const code = String(Math.floor(100000 + Math.random() * 900000));
+        const otps = JSON.parse(localStorage.getItem('memora_local_otps') || '{}');
+        otps[phone] = { userId: user.id, code };
+        localStorage.setItem('memora_local_otps', JSON.stringify(otps));
+        return { requiresOtp: true, phone, demoCode: code };
     }
 
     if (method === 'POST' && path === '/api/auth/login') {
@@ -120,6 +127,27 @@ function localApi(path, options = {}) {
             (u) => (u.email === identifier || u.username.toLowerCase() === identifier) && u.password === password
         );
         if (!user) throw new Error('Invalid email/username or password');
+
+        const code = String(Math.floor(100000 + Math.random() * 900000));
+        const otps = JSON.parse(localStorage.getItem('memora_local_otps') || '{}');
+        otps[user.phone] = { userId: user.id, code };
+        localStorage.setItem('memora_local_otps', JSON.stringify(otps));
+        return { requiresOtp: true, phone: user.phone, demoCode: code };
+    }
+
+    if (method === 'POST' && path === '/api/auth/verify-otp') {
+        const phone = String(body.phone || '').trim();
+        const code = String(body.code || '').trim();
+        const otps = JSON.parse(localStorage.getItem('memora_local_otps') || '{}');
+        const entry = otps[phone];
+        if (!entry || entry.code !== code) {
+            throw new Error('Incorrect verification code');
+        }
+        const user = users.find((u) => u.id === entry.userId);
+        if (!user) throw new Error('User not found');
+
+        delete otps[phone];
+        localStorage.setItem('memora_local_otps', JSON.stringify(otps));
 
         const token = 'local_' + Math.random().toString(36).slice(2);
         sessions[token] = user.id;
@@ -270,9 +298,42 @@ authForm.addEventListener('submit', async (e) => {
             body: JSON.stringify(payload)
         });
 
+        pendingOtpPhone = data.phone;
+        otpInfo.textContent = data.demoCode
+            ? `A verification code has been sent on WhatsApp (Live Server demo code: ${data.demoCode})`
+            : `A 6-digit verification code has been sent on WhatsApp to ${data.phone}. Enter it below:`;
+
+        authForm.classList.add('hidden');
+        otpForm.classList.remove('hidden');
+        otpError.classList.add('hidden');
+        authOtp.focus();
+    } catch (err) {
+        authError.textContent = err.message;
+        authError.classList.remove('hidden');
+    } finally {
+        setAuthLoading(false);
+    }
+});
+
+otpForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    otpError.classList.add('hidden');
+
+    const code = authOtp.value.trim();
+    if (!code) return;
+
+    try {
+        const data = await api('/api/auth/verify-otp', {
+            method: 'POST',
+            body: JSON.stringify({ phone: pendingOtpPhone, code })
+        });
+
         authToken = data.token;
         localStorage.setItem(TOKEN_KEY, authToken);
         authForm.reset();
+        otpForm.reset();
+        otpForm.classList.add('hidden');
+        authForm.classList.remove('hidden');
 
         showLoadingView();
         await Promise.all([
@@ -284,11 +345,15 @@ authForm.addEventListener('submit', async (e) => {
         updateNotificationUI();
         requestPermissions();
     } catch (err) {
-        authError.textContent = err.message;
-        authError.classList.remove('hidden');
-    } finally {
-        setAuthLoading(false);
+        otpError.textContent = err.message;
+        otpError.classList.remove('hidden');
     }
+});
+
+backAuthBtn.addEventListener('click', () => {
+    otpForm.classList.add('hidden');
+    authForm.classList.remove('hidden');
+    otpError.classList.add('hidden');
 });
 
 signoutBtn.addEventListener('click', async () => {
