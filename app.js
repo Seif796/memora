@@ -1,0 +1,480 @@
+const TOKEN_KEY = 'memora_auth_token';
+
+// Clean old local-only storage if it existed
+localStorage.removeItem('memora_tasks_v1');
+
+// Auth elements
+const authView = document.getElementById('auth-view');
+const appView = document.getElementById('app-view');
+const userBar = document.getElementById('user-bar');
+const userGreeting = document.getElementById('user-greeting');
+const signoutBtn = document.getElementById('signout-btn');
+
+const authTabs = document.querySelectorAll('.auth-tab');
+const authForm = document.getElementById('auth-form');
+const authName = document.getElementById('auth-name');
+const authEmail = document.getElementById('auth-email');
+const authPassword = document.getElementById('auth-password');
+const authError = document.getElementById('auth-error');
+const authSubmitBtn = document.getElementById('auth-submit-btn');
+
+// Task elements
+const taskForm = document.getElementById('task-form');
+const titleInput = document.getElementById('task-title');
+const noteInput = document.getElementById('task-note');
+const placeInput = document.getElementById('place-name');
+const latInput = document.getElementById('task-lat');
+const lngInput = document.getElementById('task-lng');
+const radiusInput = document.getElementById('task-radius');
+
+const taskList = document.getElementById('task-list');
+const totalCount = document.getElementById('total-count');
+const doneCount = document.getElementById('done-count');
+const alertBox = document.getElementById('alert-box');
+
+const enablePermsBtn = document.getElementById('enable-perms-btn');
+const useMyLocBtn = document.getElementById('use-my-loc-btn');
+const quickAddBtn = document.getElementById('quick-add-btn');
+const filterBtns = document.querySelectorAll('.filter-btn');
+
+const locDot = document.getElementById('loc-dot');
+const locStatus = document.getElementById('loc-status');
+const notifDot = document.getElementById('notif-dot');
+const notifStatus = document.getElementById('notif-status');
+
+let authMode = 'signin';
+let authToken = localStorage.getItem(TOKEN_KEY) || '';
+let tasks = [];
+let currentFilter = 'all';
+let userCoords = null;
+let watchId = null;
+
+async function api(path, options = {}) {
+    const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+    if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
+    }
+
+    const res = await fetch(path, { ...options, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(data.error || 'حصل خطأ في الاتصال بالسيرفر');
+    }
+    return data;
+}
+
+function showAuthView() {
+    authView.classList.remove('hidden');
+    appView.classList.add('hidden');
+    userBar.classList.add('hidden');
+}
+
+function showAppView(user) {
+    authView.classList.add('hidden');
+    appView.classList.remove('hidden');
+    userBar.classList.remove('hidden');
+    userGreeting.textContent = `أهلاً، ${user.name}`;
+}
+
+authTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+        authMode = tab.dataset.mode;
+        authTabs.forEach((t) => t.classList.remove('active'));
+        tab.classList.add('active');
+
+        const isSignup = authMode === 'signup';
+        authName.classList.toggle('hidden', !isSignup);
+        authName.required = isSignup;
+        authSubmitBtn.textContent = isSignup ? 'Sign Up' : 'Sign In';
+        authError.classList.add('hidden');
+    });
+});
+
+authForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    authError.classList.add('hidden');
+
+    const payload = {
+        email: authEmail.value.trim(),
+        password: authPassword.value
+    };
+
+    if (authMode === 'signup') {
+        payload.name = authName.value.trim();
+    }
+
+    try {
+        const endpoint = authMode === 'signup' ? '/api/signup' : '/api/signin';
+        const data = await api(endpoint, {
+            method: 'POST',
+            body: JSON.stringify(payload)
+        });
+
+        authToken = data.token;
+        localStorage.setItem(TOKEN_KEY, authToken);
+        authForm.reset();
+
+        showAppView(data.user);
+        await loadTasks();
+        updateNotificationUI();
+        requestPermissions();
+    } catch (err) {
+        authError.textContent = err.message;
+        authError.classList.remove('hidden');
+    }
+});
+
+signoutBtn.addEventListener('click', async () => {
+    try {
+        await api('/api/signout', { method: 'POST' });
+    } catch {
+        // ignore network error on signout
+    }
+
+    authToken = '';
+    localStorage.removeItem(TOKEN_KEY);
+    tasks = [];
+    if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+    }
+    showAuthView();
+});
+
+// حساب المسافة بين نقطتين بالمتر (Haversine)
+function getDistance(lat1, lng1, lat2, lng2) {
+    const R = 6371000;
+    const toRad = (deg) => (deg * Math.PI) / 180;
+
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLng / 2) * Math.sin(dLng / 2);
+
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return Math.round(R * c);
+}
+
+function showBanner(text) {
+    alertBox.textContent = text;
+    alertBox.classList.remove('hidden');
+}
+
+function sendReminder(task, distance) {
+    const placeLabel = task.placeName ? ` (${task.placeName})` : '';
+    const message = `أنت قريب من مكان التاسك${placeLabel}: ${task.title} - المسافة حوالي ${distance} متر`;
+
+    showBanner(message);
+
+    if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification('Memora - وصلت للمكان!', {
+            body: `${task.title}${placeLabel} (${distance}m)`
+        });
+    }
+}
+
+async function checkNearbyTasks() {
+    if (!userCoords) return;
+
+    for (const task of tasks) {
+        if (task.done || task.lat === null || task.lng === null) continue;
+
+        const distance = getDistance(
+            userCoords.latitude,
+            userCoords.longitude,
+            task.lat,
+            task.lng
+        );
+
+        const limit = task.radius || 200;
+
+        if (distance <= limit && !task.notified) {
+            task.notified = true;
+            sendReminder(task, distance);
+            api(`/api/tasks/${task.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ notified: true })
+            }).catch(() => {});
+        } else if (distance > limit && task.notified) {
+            task.notified = false;
+            api(`/api/tasks/${task.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ notified: false })
+            }).catch(() => {});
+        }
+    }
+}
+
+function updateNotificationUI() {
+    if (!('Notification' in window)) {
+        notifDot.className = 'dot err';
+        notifStatus.textContent = 'Notifications: المتصفح مش بيدعمها';
+        return;
+    }
+
+    if (Notification.permission === 'granted') {
+        notifDot.className = 'dot ok';
+        notifStatus.textContent = 'Notifications: مفعلة';
+    } else if (Notification.permission === 'denied') {
+        notifDot.className = 'dot err';
+        notifStatus.textContent = 'Notifications: مرفوضة من المتصفح';
+    } else {
+        notifDot.className = 'dot';
+        notifStatus.textContent = 'Notifications: مستنية الموافقة';
+    }
+}
+
+function startLocationWatch() {
+    if (!('geolocation' in navigator)) {
+        locDot.className = 'dot err';
+        locStatus.textContent = 'Location: غير مدعوم';
+        return;
+    }
+
+    if (watchId !== null) return;
+
+    locStatus.textContent = 'Location: جاري تحديد موقعك...';
+
+    watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+            userCoords = pos.coords;
+            locDot.className = 'dot ok';
+            locStatus.textContent = `Location: شغال (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`;
+            checkNearbyTasks();
+            renderTasks();
+        },
+        (err) => {
+            locDot.className = 'dot err';
+            locStatus.textContent = err.code === 1
+                ? 'Location: تم رفض الإذن'
+                : 'Location: مش قادر يجيب الموقع';
+            watchId = null;
+        },
+        {
+            enableHighAccuracy: true,
+            maximumAge: 10000,
+            timeout: 15000
+        }
+    );
+}
+
+async function requestPermissions() {
+    startLocationWatch();
+
+    if ('Notification' in window && Notification.permission === 'default') {
+        try {
+            await Notification.requestPermission();
+        } catch (err) {
+            console.error('Notification permission error:', err);
+        }
+    }
+
+    updateNotificationUI();
+}
+
+async function loadTasks() {
+    const data = await api('/api/tasks');
+    tasks = data.tasks;
+    renderTasks();
+}
+
+function renderTasks() {
+    taskList.innerHTML = '';
+
+    const filtered = tasks.filter((task) => {
+        if (currentFilter === 'active') return !task.done;
+        if (currentFilter === 'done') return task.done;
+        return true;
+    });
+
+    if (filtered.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.textContent = 'مفيش تاسكات هنا لسه. اضغط Add New Task عشان تضيف أول تاسك!';
+        taskList.append(empty);
+    } else {
+        filtered.forEach((task) => {
+            const card = document.createElement('article');
+            card.className = 'card';
+            if (task.done) card.classList.add('completed');
+
+            let distanceText = '';
+            let isNear = false;
+
+            if (task.lat !== null && task.lng !== null) {
+                if (userCoords) {
+                    const dist = getDistance(
+                        userCoords.latitude,
+                        userCoords.longitude,
+                        task.lat,
+                        task.lng
+                    );
+                    const limit = task.radius || 200;
+                    isNear = dist <= limit && !task.done;
+                    distanceText = `على بُعد ${dist} متر (النطاق ${limit}م)`;
+                } else {
+                    distanceText = 'مستني تفعيل الموقع لحساب المسافة';
+                }
+            }
+
+            if (isNear) card.classList.add('nearby');
+
+            const top = document.createElement('div');
+            top.className = 'card-top';
+
+            const tag = document.createElement('span');
+            tag.className = 'tag';
+            tag.textContent = task.placeName ? `📍 ${task.placeName}` : 'تاسك';
+
+            const actions = document.createElement('div');
+            actions.className = 'card-actions';
+
+            const toggleBtn = document.createElement('button');
+            toggleBtn.type = 'button';
+            toggleBtn.className = 'icon-btn toggle-btn';
+            toggleBtn.textContent = '✓';
+            toggleBtn.title = 'تم';
+            toggleBtn.addEventListener('click', async () => {
+                const res = await api(`/api/tasks/${task.id}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ done: !task.done })
+                });
+                task.done = res.task.done;
+                renderTasks();
+            });
+
+            const deleteBtn = document.createElement('button');
+            deleteBtn.type = 'button';
+            deleteBtn.className = 'icon-btn delete-btn';
+            deleteBtn.textContent = '✕';
+            deleteBtn.title = 'حذف';
+            deleteBtn.addEventListener('click', async () => {
+                await api(`/api/tasks/${task.id}`, { method: 'DELETE' });
+                tasks = tasks.filter((t) => t.id !== task.id);
+                renderTasks();
+            });
+
+            actions.append(toggleBtn, deleteBtn);
+            top.append(tag, actions);
+
+            const title = document.createElement('h2');
+            title.textContent = task.title;
+
+            const note = document.createElement('p');
+            note.textContent = task.note || 'بدون ملاحظات إضافية';
+
+            card.append(top, title, note);
+
+            if (task.lat !== null && task.lng !== null) {
+                const meta = document.createElement('div');
+                meta.className = 'location-meta';
+                meta.textContent = distanceText;
+                card.append(meta);
+            }
+
+            taskList.append(card);
+        });
+    }
+
+    totalCount.textContent = tasks.length;
+    doneCount.textContent = tasks.filter((t) => t.done).length;
+}
+
+taskForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const title = titleInput.value.trim();
+    if (!title) return;
+
+    const latVal = latInput.value.trim();
+    const lngVal = lngInput.value.trim();
+    const hasCoords = latVal !== '' && lngVal !== '';
+
+    try {
+        const data = await api('/api/tasks', {
+            method: 'POST',
+            body: JSON.stringify({
+                title,
+                note: noteInput.value.trim(),
+                placeName: placeInput.value.trim(),
+                lat: hasCoords ? parseFloat(latVal) : null,
+                lng: hasCoords ? parseFloat(lngVal) : null,
+                radius: parseInt(radiusInput.value, 10) || 200
+            })
+        });
+
+        tasks.unshift(data.task);
+        taskForm.reset();
+        radiusInput.value = 200;
+        titleInput.focus();
+
+        checkNearbyTasks();
+        renderTasks();
+    } catch (err) {
+        showBanner(err.message);
+    }
+});
+
+useMyLocBtn.addEventListener('click', () => {
+    if (!('geolocation' in navigator)) {
+        showBanner('المتصفح مش بيدعم تحديد الموقع');
+        return;
+    }
+
+    useMyLocBtn.textContent = 'بيجيب مكانك...';
+
+    navigator.geolocation.getCurrentPosition(
+        (pos) => {
+            latInput.value = pos.coords.latitude.toFixed(6);
+            lngInput.value = pos.coords.longitude.toFixed(6);
+            userCoords = pos.coords;
+            useMyLocBtn.textContent = 'حط إحداثيات مكاني الحالي';
+            startLocationWatch();
+        },
+        () => {
+            useMyLocBtn.textContent = 'حط إحداثيات مكاني الحالي';
+            showBanner('لازم توافق على إذن الـ Location عشان نقدر نجيب مكانك');
+        },
+        { enableHighAccuracy: true }
+    );
+});
+
+enablePermsBtn.addEventListener('click', requestPermissions);
+
+quickAddBtn.addEventListener('click', () => {
+    titleInput.focus();
+    titleInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+
+filterBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+        filterBtns.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentFilter = btn.dataset.filter;
+        renderTasks();
+    });
+});
+
+async function init() {
+    if (!authToken) {
+        showAuthView();
+        return;
+    }
+
+    try {
+        const data = await api('/api/me');
+        showAppView(data.user);
+        await loadTasks();
+        updateNotificationUI();
+        requestPermissions();
+    } catch {
+        authToken = '';
+        localStorage.removeItem(TOKEN_KEY);
+        showAuthView();
+    }
+}
+
+init();

@@ -1,0 +1,9 @@
+{
+  "name": "memora",
+  "version": "1.0.0",
+  "description": "Location-aware task manager with SQLite database and Telegram signup alerts",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

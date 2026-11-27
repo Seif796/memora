@@ -1,0 +1,6 @@
+.env
+memora.db
+memora.db-shm
+memora.db-wal
+node_modules/
+Secert/

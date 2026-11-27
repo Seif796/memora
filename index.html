@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Memora</title>
+    <link rel="stylesheet" href="index.css">
+</head>
+<body>
+    <main class="app">
+        <header class="header">
+            <div class="brand">
+                <span class="badge">Memora</span>
+                <h1>Memora Tasks</h1>
+                <p class="subtitle">تاسكات ذكية بتفكرك أول ما تقرب من المكان المحدد</p>
+            </div>
+
+            <div id="user-bar" class="user-bar hidden">
+                <span id="user-greeting" class="user-name"></span>
+                <button type="button" id="signout-btn" class="btn-secondary">Sign Out</button>
+            </div>
+        </header>
+
+        <!-- Auth View (Sign In / Sign Up) -->
+        <section id="auth-view" class="auth-card card-surface">
+            <div class="auth-tabs">
+                <button type="button" class="auth-tab active" data-mode="signin">Sign In</button>
+                <button type="button" class="auth-tab" data-mode="signup">Sign Up</button>
+            </div>
+
+            <form id="auth-form" class="auth-form">
+                <input
+                    id="auth-name"
+                    type="text"
+                    placeholder="الاسم الكامل"
+                    autocomplete="name"
+                    class="hidden"
+                >
+                <input
+                    id="auth-email"
+                    type="email"
+                    placeholder="البريد الإلكتروني (Email)"
+                    autocomplete="email"
+                    required
+                >
+                <input
+                    id="auth-password"
+                    type="password"
+                    placeholder="كلمة السر (Password)"
+                    autocomplete="current-password"
+                    required
+                >
+                <p id="auth-error" class="auth-error hidden"></p>
+                <button type="submit" id="auth-submit-btn" class="btn-primary">Sign In</button>
+            </form>
+        </section>
+
+        <!-- Main App View -->
+        <div id="app-view" class="app-content hidden">
+            <section class="stats-row">
+                <div class="stat-pill">
+                    <span id="total-count">0</span>
+                    <small>Tasks</small>
+                </div>
+                <div class="stat-pill accent">
+                    <span id="done-count">0</span>
+                    <small>Done</small>
+                </div>
+            </section>
+
+            <section class="permissions-bar card-surface">
+                <div class="perm-info">
+                    <div class="perm-item">
+                        <span class="dot" id="loc-dot"></span>
+                        <span id="loc-status">Location: مش متفعل</span>
+                    </div>
+                    <div class="perm-item">
+                        <span class="dot" id="notif-dot"></span>
+                        <span id="notif-status">Notifications: مش متفعلة</span>
+                    </div>
+                </div>
+                <button type="button" id="enable-perms-btn" class="btn-secondary">
+                    تفعيل الموقع والإشعارات
+                </button>
+            </section>
+
+            <section class="composer card-surface">
+                <form id="task-form" class="task-form">
+                    <div class="form-row">
+                        <input
+                            id="task-title"
+                            type="text"
+                            placeholder="اكتب اسم التاسك..."
+                            autocomplete="off"
+                            required
+                        >
+                        <input
+                            id="task-note"
+                            type="text"
+                            placeholder="تفاصيل أو ملاحظة (اختياري)..."
+                            autocomplete="off"
+                        >
+                    </div>
+
+                    <div class="form-row location-row">
+                        <input
+                            id="place-name"
+                            type="text"
+                            placeholder="اسم المكان (مثلاً: الجامعة، الشغل)"
+                            autocomplete="off"
+                        >
+                        <input
+                            id="task-lat"
+                            type="number"
+                            step="any"
+                            placeholder="Latitude (خط العرض)"
+                        >
+                        <input
+                            id="task-lng"
+                            type="number"
+                            step="any"
+                            placeholder="Longitude (خط الطول)"
+                        >
+                        <input
+                            id="task-radius"
+                            type="number"
+                            min="20"
+                            value="200"
+                            placeholder="المسافة بالمتر"
+                            title="نطاق التنبيه بالمتر"
+                        >
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="button" id="use-my-loc-btn" class="btn-secondary">
+                            حط إحداثيات مكاني الحالي
+                        </button>
+                        <button type="submit" class="btn-primary">+ Add New Task</button>
+                    </div>
+                </form>
+            </section>
+
+            <div id="alert-box" class="alert-box hidden"></div>
+
+            <section class="toolbar">
+                <div class="filters">
+                    <button type="button" class="filter-btn active" data-filter="all">All</button>
+                    <button type="button" class="filter-btn" data-filter="active">Active</button>
+                    <button type="button" class="filter-btn" data-filter="done">Done</button>
+                </div>
+                <button type="button" id="quick-add-btn" class="btn-secondary">Add New Task</button>
+            </section>
+
+            <section id="task-list" class="task-grid"></section>
+        </div>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>
