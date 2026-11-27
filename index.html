@@ -23,37 +23,47 @@
             </div>
         </header>
 
-        <!-- Auth View (Sign In / Sign Up) -->
+        <!-- Auth View (WhatsApp Phone OTP) -->
         <section id="auth-view" class="auth-card card-surface">
-            <div class="auth-tabs">
-                <button type="button" class="auth-tab active" data-mode="signin">Sign In</button>
-                <button type="button" class="auth-tab" data-mode="signup">Sign Up</button>
+            <div class="auth-header">
+                <h2>Sign In with WhatsApp</h2>
+                <p class="auth-subtext">Enter your phone number to receive a verification code on WhatsApp.</p>
             </div>
 
-            <form id="auth-form" class="auth-form">
+            <form id="phone-form" class="auth-form">
                 <input
                     id="auth-name"
                     type="text"
-                    placeholder="Full Name"
+                    placeholder="Your Name (required for new accounts)"
                     autocomplete="name"
-                    class="hidden"
                 >
                 <input
-                    id="auth-email"
-                    type="email"
-                    placeholder="Email Address"
-                    autocomplete="email"
+                    id="auth-phone"
+                    type="tel"
+                    placeholder="Phone Number (e.g. 01144554222)"
+                    autocomplete="tel"
                     required
                 >
+                <p id="phone-error" class="auth-error hidden"></p>
+                <button type="submit" id="send-otp-btn" class="btn-primary">Send Code on WhatsApp</button>
+            </form>
+
+            <form id="otp-form" class="auth-form hidden">
+                <p id="otp-info" class="otp-info">
+                    A verification code has been sent to your WhatsApp. Please enter it below:
+                </p>
                 <input
-                    id="auth-password"
-                    type="password"
-                    placeholder="Password"
-                    autocomplete="current-password"
+                    id="auth-otp"
+                    type="text"
+                    inputmode="numeric"
+                    maxlength="6"
+                    placeholder="6-digit verification code"
+                    autocomplete="one-time-code"
                     required
                 >
-                <p id="auth-error" class="auth-error hidden"></p>
-                <button type="submit" id="auth-submit-btn" class="btn-primary">Sign In</button>
+                <p id="otp-error" class="auth-error hidden"></p>
+                <button type="submit" id="verify-otp-btn" class="btn-primary">Verify & Sign In</button>
+                <button type="button" id="back-phone-btn" class="btn-secondary">Change Phone Number</button>
             </form>
         </section>
 

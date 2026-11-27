@@ -2,9 +2,8 @@ Abdullah, I've finished some great updates. Please check them out and let me kno
 
 Completed updates:
 - Redesigned Memora UI (`index.html`, `index.css`) with a dark theme, task cards, stats, and `Add New Task` buttons.
-- Added Sign In / Sign Up and Sign Out flows with per-user task storage in `localStorage` (`app.js`).
-- Removed the default Docker sample card so the task list starts clean.
+- Designed a custom Memora logo/icon (`favicon.png`) and linked it in `index.html` so it appears in the browser tab.
 - Added browser Geolocation and Notification permission requests, a "Use My Current Location" button, radius input, live distance calculation, and automatic alerts when approaching a task's target location.
+- Built a Node.js backend (`server.js`, `db.js`, `whatsapp.js`) using `whatsapp-web.js` with Chromium (`pairWithPhoneNumber`) to send 6-digit WhatsApp OTP verification codes when users sign in with their phone number.
+- Added `termux-setup.sh` and `README.md` instructions to install Chromium (via Alpine `proot-distro`), run the WhatsApp-connected server on Termux, and expose a public HTTPS URL using `cloudflared`.
 - Converted all UI text, placeholders, messages, and code comments to English.
-- Removed the temporary Node.js server files so the app runs directly as a static frontend on Live Server / Live Share.
-- Designed a custom Memora logo/icon (`favicon.png`) and linked it in `index.html` so it appears as the website's browser tab icon.

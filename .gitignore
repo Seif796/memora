@@ -1,6 +1,6 @@
 .env
-memora.db
-memora.db-shm
-memora.db-wal
+memora-db.json
+.wwebjs_auth/
+.wwebjs_cache/
 node_modules/
 Secert/

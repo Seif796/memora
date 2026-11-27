@@ -1,9 +1,4 @@
-const USERS_KEY = 'memora_users_v1';
-const CURRENT_USER_KEY = 'memora_current_user_v1';
-
-// Clean up legacy local-only storage if present
-localStorage.removeItem('memora_tasks_v1');
-localStorage.removeItem('memora_auth_token');
+const TOKEN_KEY = 'memora_auth_token';
 
 // Auth elements
 const authView = document.getElementById('auth-view');
@@ -12,13 +7,17 @@ const userBar = document.getElementById('user-bar');
 const userGreeting = document.getElementById('user-greeting');
 const signoutBtn = document.getElementById('signout-btn');
 
-const authTabs = document.querySelectorAll('.auth-tab');
-const authForm = document.getElementById('auth-form');
+const phoneForm = document.getElementById('phone-form');
 const authName = document.getElementById('auth-name');
-const authEmail = document.getElementById('auth-email');
-const authPassword = document.getElementById('auth-password');
-const authError = document.getElementById('auth-error');
-const authSubmitBtn = document.getElementById('auth-submit-btn');
+const authPhone = document.getElementById('auth-phone');
+const phoneError = document.getElementById('phone-error');
+const sendOtpBtn = document.getElementById('send-otp-btn');
+
+const otpForm = document.getElementById('otp-form');
+const otpInfo = document.getElementById('otp-info');
+const authOtp = document.getElementById('auth-otp');
+const otpError = document.getElementById('otp-error');
+const backPhoneBtn = document.getElementById('back-phone-btn');
 
 // Task elements
 const taskForm = document.getElementById('task-form');
@@ -44,46 +43,25 @@ const locStatus = document.getElementById('loc-status');
 const notifDot = document.getElementById('notif-dot');
 const notifStatus = document.getElementById('notif-status');
 
-let authMode = 'signin';
-let currentUser = null;
+let authToken = localStorage.getItem(TOKEN_KEY) || '';
+let pendingPhone = '';
 let tasks = [];
 let currentFilter = 'all';
 let userCoords = null;
 let watchId = null;
 
-function getUsers() {
-    try {
-        return JSON.parse(localStorage.getItem(USERS_KEY)) || [];
-    } catch {
-        return [];
-    }
-}
-
-function saveUsers(users) {
-    localStorage.setItem(USERS_KEY, JSON.stringify(users));
-}
-
-function getTasksKey() {
-    return `memora_tasks_${currentUser.email}`;
-}
-
-function loadTasks() {
-    if (!currentUser) {
-        tasks = [];
-        return;
+async function api(path, options = {}) {
+    const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+    if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
     }
 
-    try {
-        tasks = JSON.parse(localStorage.getItem(getTasksKey())) || [];
-    } catch {
-        tasks = [];
+    const res = await fetch(path, { ...options, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(data.error || 'Server connection error');
     }
-    renderTasks();
-}
-
-function saveTasks() {
-    if (!currentUser) return;
-    localStorage.setItem(getTasksKey(), JSON.stringify(tasks));
+    return data;
 }
 
 function showAuthView() {
@@ -93,86 +71,90 @@ function showAuthView() {
 }
 
 function showAppView(user) {
-    currentUser = user;
     authView.classList.add('hidden');
     appView.classList.remove('hidden');
     userBar.classList.remove('hidden');
     userGreeting.textContent = `Hi, ${user.name}`;
 }
 
-authTabs.forEach((tab) => {
-    tab.addEventListener('click', () => {
-        authMode = tab.dataset.mode;
-        authTabs.forEach((t) => t.classList.remove('active'));
-        tab.classList.add('active');
+phoneForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    phoneError.classList.add('hidden');
 
-        const isSignup = authMode === 'signup';
-        authName.classList.toggle('hidden', !isSignup);
-        authName.required = isSignup;
-        authPassword.autocomplete = isSignup ? 'new-password' : 'current-password';
-        authSubmitBtn.textContent = isSignup ? 'Sign Up' : 'Sign In';
-        authError.classList.add('hidden');
-    });
+    const phone = authPhone.value.trim();
+    const name = authName.value.trim();
+    if (!phone) return;
+
+    sendOtpBtn.disabled = true;
+    sendOtpBtn.textContent = 'Sending code...';
+
+    try {
+        await api('/api/auth/request-otp', {
+            method: 'POST',
+            body: JSON.stringify({ name, phone })
+        });
+
+        pendingPhone = phone;
+        otpInfo.textContent = `A verification code has been sent on WhatsApp to ${phone}. Enter it below:`;
+        phoneForm.classList.add('hidden');
+        otpForm.classList.remove('hidden');
+        authOtp.focus();
+    } catch (err) {
+        phoneError.textContent = err.message;
+        phoneError.classList.remove('hidden');
+    } finally {
+        sendOtpBtn.disabled = false;
+        sendOtpBtn.textContent = 'Send Code on WhatsApp';
+    }
 });
 
-authForm.addEventListener('submit', (e) => {
+otpForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    authError.classList.add('hidden');
+    otpError.classList.add('hidden');
 
-    const email = authEmail.value.trim().toLowerCase();
-    const password = authPassword.value;
-    const users = getUsers();
+    const code = authOtp.value.trim();
+    if (!code) return;
 
-    if (authMode === 'signup') {
-        const name = authName.value.trim();
-        if (!name || !email || password.length < 4) {
-            authError.textContent = 'Please enter your name, email, and a password (min 4 characters)';
-            authError.classList.remove('hidden');
-            return;
-        }
+    try {
+        const data = await api('/api/auth/verify-otp', {
+            method: 'POST',
+            body: JSON.stringify({ phone: pendingPhone, code })
+        });
 
-        if (users.some((u) => u.email === email)) {
-            authError.textContent = 'An account with this email already exists';
-            authError.classList.remove('hidden');
-            return;
-        }
+        authToken = data.token;
+        localStorage.setItem(TOKEN_KEY, authToken);
 
-        const newUser = { id: Date.now(), name, email, password };
-        users.push(newUser);
-        saveUsers(users);
+        phoneForm.reset();
+        otpForm.reset();
+        otpForm.classList.add('hidden');
+        phoneForm.classList.remove('hidden');
 
-        const sessionUser = { id: newUser.id, name: newUser.name, email: newUser.email };
-        localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(sessionUser));
-        authForm.reset();
-
-        showAppView(sessionUser);
-        loadTasks();
+        showAppView(data.user);
+        await loadTasks();
         updateNotificationUI();
         requestPermissions();
-        return;
+    } catch (err) {
+        otpError.textContent = err.message;
+        otpError.classList.remove('hidden');
     }
-
-    const found = users.find((u) => u.email === email && u.password === password);
-    if (!found) {
-        authError.textContent = 'Invalid email or password';
-        authError.classList.remove('hidden');
-        return;
-    }
-
-    const sessionUser = { id: found.id, name: found.name, email: found.email };
-    localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(sessionUser));
-    authForm.reset();
-
-    showAppView(sessionUser);
-    loadTasks();
-    updateNotificationUI();
-    requestPermissions();
 });
 
-signoutBtn.addEventListener('click', () => {
-    currentUser = null;
+backPhoneBtn.addEventListener('click', () => {
+    otpForm.classList.add('hidden');
+    phoneForm.classList.remove('hidden');
+    otpError.classList.add('hidden');
+});
+
+signoutBtn.addEventListener('click', async () => {
+    try {
+        await api('/api/auth/signout', { method: 'POST' });
+    } catch {
+        // Ignore network errors during signout
+    }
+
+    authToken = '';
+    localStorage.removeItem(TOKEN_KEY);
     tasks = [];
-    localStorage.removeItem(CURRENT_USER_KEY);
     if (watchId !== null) {
         navigator.geolocation.clearWatch(watchId);
         watchId = null;
@@ -216,10 +198,8 @@ function sendReminder(task, distance) {
     }
 }
 
-function checkNearbyTasks() {
+async function checkNearbyTasks() {
     if (!userCoords) return;
-
-    let changed = false;
 
     for (const task of tasks) {
         if (task.done || task.lat === null || task.lng === null) continue;
@@ -235,16 +215,19 @@ function checkNearbyTasks() {
 
         if (distance <= limit && !task.notified) {
             task.notified = true;
-            changed = true;
             sendReminder(task, distance);
+            api(`/api/tasks/${task.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ notified: true })
+            }).catch(() => {});
         } else if (distance > limit && task.notified) {
-            // Reset once user leaves the area so it can trigger again later
             task.notified = false;
-            changed = true;
+            api(`/api/tasks/${task.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ notified: false })
+            }).catch(() => {});
         }
     }
-
-    if (changed) saveTasks();
 }
 
 function updateNotificationUI() {
@@ -314,6 +297,12 @@ async function requestPermissions() {
     updateNotificationUI();
 }
 
+async function loadTasks() {
+    const data = await api('/api/tasks');
+    tasks = data.tasks;
+    renderTasks();
+}
+
 function renderTasks() {
     taskList.innerHTML = '';
 
@@ -370,9 +359,12 @@ function renderTasks() {
             toggleBtn.className = 'icon-btn toggle-btn';
             toggleBtn.textContent = '✓';
             toggleBtn.title = 'Mark as done';
-            toggleBtn.addEventListener('click', () => {
-                task.done = !task.done;
-                saveTasks();
+            toggleBtn.addEventListener('click', async () => {
+                const res = await api(`/api/tasks/${task.id}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ done: !task.done })
+                });
+                task.done = res.task.done;
                 renderTasks();
             });
 
@@ -381,9 +373,9 @@ function renderTasks() {
             deleteBtn.className = 'icon-btn delete-btn';
             deleteBtn.textContent = '✕';
             deleteBtn.title = 'Delete task';
-            deleteBtn.addEventListener('click', () => {
+            deleteBtn.addEventListener('click', async () => {
+                await api(`/api/tasks/${task.id}`, { method: 'DELETE' });
                 tasks = tasks.filter((t) => t.id !== task.id);
-                saveTasks();
                 renderTasks();
             });
 
@@ -413,7 +405,7 @@ function renderTasks() {
     doneCount.textContent = tasks.filter((t) => t.done).length;
 }
 
-taskForm.addEventListener('submit', (e) => {
+taskForm.addEventListener('submit', async (e) => {
     e.preventDefault();
 
     const title = titleInput.value.trim();
@@ -423,27 +415,29 @@ taskForm.addEventListener('submit', (e) => {
     const lngVal = lngInput.value.trim();
     const hasCoords = latVal !== '' && lngVal !== '';
 
-    const newTask = {
-        id: Date.now(),
-        title,
-        note: noteInput.value.trim(),
-        placeName: placeInput.value.trim(),
-        lat: hasCoords ? parseFloat(latVal) : null,
-        lng: hasCoords ? parseFloat(lngVal) : null,
-        radius: parseInt(radiusInput.value, 10) || 200,
-        done: false,
-        notified: false
-    };
+    try {
+        const data = await api('/api/tasks', {
+            method: 'POST',
+            body: JSON.stringify({
+                title,
+                note: noteInput.value.trim(),
+                placeName: placeInput.value.trim(),
+                lat: hasCoords ? parseFloat(latVal) : null,
+                lng: hasCoords ? parseFloat(lngVal) : null,
+                radius: parseInt(radiusInput.value, 10) || 200
+            })
+        });
 
-    tasks.unshift(newTask);
-    saveTasks();
+        tasks.unshift(data.task);
+        taskForm.reset();
+        radiusInput.value = 200;
+        titleInput.focus();
 
-    taskForm.reset();
-    radiusInput.value = 200;
-    titleInput.focus();
-
-    checkNearbyTasks();
-    renderTasks();
+        checkNearbyTasks();
+        renderTasks();
+    } catch (err) {
+        showBanner(err.message);
+    }
 });
 
 useMyLocBtn.addEventListener('click', () => {
@@ -486,21 +480,23 @@ filterBtns.forEach((btn) => {
     });
 });
 
-function init() {
-    try {
-        const saved = JSON.parse(localStorage.getItem(CURRENT_USER_KEY));
-        if (saved && saved.email) {
-            showAppView(saved);
-            loadTasks();
-            updateNotificationUI();
-            requestPermissions();
-            return;
-        }
-    } catch {
-        localStorage.removeItem(CURRENT_USER_KEY);
+async function init() {
+    if (!authToken) {
+        showAuthView();
+        return;
     }
 
-    showAuthView();
+    try {
+        const data = await api('/api/auth/me');
+        showAppView(data.user);
+        await loadTasks();
+        updateNotificationUI();
+        requestPermissions();
+    } catch {
+        authToken = '';
+        localStorage.removeItem(TOKEN_KEY);
+        showAuthView();
+    }
 }
 
 init();
