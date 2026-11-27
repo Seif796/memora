@@ -185,12 +185,12 @@ const server = http.createServer(async (req, res) => {
             const password = String(body.password || '');
 
             if (!name || !email || password.length < 4) {
-                return sendJson(res, 400, { error: 'اكتب الاسم والإيميل وكلمة سر (4 حروف على الأقل)' });
+                return sendJson(res, 400, { error: 'Please enter your name, email, and a password (min 4 characters)' });
             }
 
             const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
             if (existing) {
-                return sendJson(res, 409, { error: 'الإيميل ده مسجل قبل كده' });
+                return sendJson(res, 409, { error: 'An account with this email already exists' });
             }
 
             const passwordHash = hashPassword(password);
@@ -221,7 +221,7 @@ const server = http.createServer(async (req, res) => {
             ).get(email);
 
             if (!row || !verifyPassword(password, row.password_hash)) {
-                return sendJson(res, 401, { error: 'الإيميل أو كلمة السر غلط' });
+                return sendJson(res, 401, { error: 'Invalid email or password' });
             }
 
             const token = crypto.randomBytes(24).toString('hex');
@@ -254,7 +254,7 @@ const server = http.createServer(async (req, res) => {
     // Tasks routes (protected)
     if (pathname.startsWith('/api/tasks')) {
         const user = getAuthUser(req);
-        if (!user) return sendJson(res, 401, { error: 'لازم تسجل دخول الأول' });
+        if (!user) return sendJson(res, 401, { error: 'Please sign in first' });
 
         if (req.method === 'GET' && pathname === '/api/tasks') {
             const rows = db.prepare(
@@ -267,7 +267,7 @@ const server = http.createServer(async (req, res) => {
             try {
                 const body = await readBody(req);
                 const title = String(body.title || '').trim();
-                if (!title) return sendJson(res, 400, { error: 'اسم التاسك مطلوب' });
+                if (!title) return sendJson(res, 400, { error: 'Task title is required' });
 
                 const note = String(body.note || '').trim();
                 const placeName = String(body.placeName || '').trim();
@@ -294,7 +294,7 @@ const server = http.createServer(async (req, res) => {
                 'SELECT * FROM tasks WHERE id = ? AND user_id = ?'
             ).get(taskId, user.id);
 
-            if (!existing) return sendJson(res, 404, { error: 'التاسك مش موجود' });
+            if (!existing) return sendJson(res, 404, { error: 'Task not found' });
 
             if (req.method === 'PATCH') {
                 try {

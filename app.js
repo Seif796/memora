@@ -1,6 +1,6 @@
 const TOKEN_KEY = 'memora_auth_token';
 
-// Clean old local-only storage if it existed
+// Remove legacy local-only storage if present
 localStorage.removeItem('memora_tasks_v1');
 
 // Auth elements
@@ -58,7 +58,7 @@ async function api(path, options = {}) {
     const res = await fetch(path, { ...options, headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-        throw new Error(data.error || 'حصل خطأ في الاتصال بالسيرفر');
+        throw new Error(data.error || 'Server connection error');
     }
     return data;
 }
@@ -73,7 +73,7 @@ function showAppView(user) {
     authView.classList.add('hidden');
     appView.classList.remove('hidden');
     userBar.classList.remove('hidden');
-    userGreeting.textContent = `أهلاً، ${user.name}`;
+    userGreeting.textContent = `Hi, ${user.name}`;
 }
 
 authTabs.forEach((tab) => {
@@ -85,6 +85,7 @@ authTabs.forEach((tab) => {
         const isSignup = authMode === 'signup';
         authName.classList.toggle('hidden', !isSignup);
         authName.required = isSignup;
+        authPassword.autocomplete = isSignup ? 'new-password' : 'current-password';
         authSubmitBtn.textContent = isSignup ? 'Sign Up' : 'Sign In';
         authError.classList.add('hidden');
     });
@@ -128,7 +129,7 @@ signoutBtn.addEventListener('click', async () => {
     try {
         await api('/api/signout', { method: 'POST' });
     } catch {
-        // ignore network error on signout
+        // Ignore network errors during signout
     }
 
     authToken = '';
@@ -141,7 +142,7 @@ signoutBtn.addEventListener('click', async () => {
     showAuthView();
 });
 
-// حساب المسافة بين نقطتين بالمتر (Haversine)
+// Haversine distance in meters between two coordinates
 function getDistance(lat1, lng1, lat2, lng2) {
     const R = 6371000;
     const toRad = (deg) => (deg * Math.PI) / 180;
@@ -165,13 +166,13 @@ function showBanner(text) {
 
 function sendReminder(task, distance) {
     const placeLabel = task.placeName ? ` (${task.placeName})` : '';
-    const message = `أنت قريب من مكان التاسك${placeLabel}: ${task.title} - المسافة حوالي ${distance} متر`;
+    const message = `You are near your task location${placeLabel}: ${task.title} (${distance}m away)`;
 
     showBanner(message);
 
     if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('Memora - وصلت للمكان!', {
-            body: `${task.title}${placeLabel} (${distance}m)`
+        new Notification('Memora - Location Alert', {
+            body: `${task.title}${placeLabel} (${distance}m away)`
         });
     }
 }
@@ -199,6 +200,7 @@ async function checkNearbyTasks() {
                 body: JSON.stringify({ notified: true })
             }).catch(() => {});
         } else if (distance > limit && task.notified) {
+            // Reset once user leaves the area so it can trigger again later
             task.notified = false;
             api(`/api/tasks/${task.id}`, {
                 method: 'PATCH',
@@ -211,46 +213,46 @@ async function checkNearbyTasks() {
 function updateNotificationUI() {
     if (!('Notification' in window)) {
         notifDot.className = 'dot err';
-        notifStatus.textContent = 'Notifications: المتصفح مش بيدعمها';
+        notifStatus.textContent = 'Notifications: Not supported';
         return;
     }
 
     if (Notification.permission === 'granted') {
         notifDot.className = 'dot ok';
-        notifStatus.textContent = 'Notifications: مفعلة';
+        notifStatus.textContent = 'Notifications: Enabled';
     } else if (Notification.permission === 'denied') {
         notifDot.className = 'dot err';
-        notifStatus.textContent = 'Notifications: مرفوضة من المتصفح';
+        notifStatus.textContent = 'Notifications: Blocked by browser';
     } else {
         notifDot.className = 'dot';
-        notifStatus.textContent = 'Notifications: مستنية الموافقة';
+        notifStatus.textContent = 'Notifications: Waiting for permission';
     }
 }
 
 function startLocationWatch() {
     if (!('geolocation' in navigator)) {
         locDot.className = 'dot err';
-        locStatus.textContent = 'Location: غير مدعوم';
+        locStatus.textContent = 'Location: Not supported';
         return;
     }
 
     if (watchId !== null) return;
 
-    locStatus.textContent = 'Location: جاري تحديد موقعك...';
+    locStatus.textContent = 'Location: Detecting...';
 
     watchId = navigator.geolocation.watchPosition(
         (pos) => {
             userCoords = pos.coords;
             locDot.className = 'dot ok';
-            locStatus.textContent = `Location: شغال (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`;
+            locStatus.textContent = `Location: Active (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`;
             checkNearbyTasks();
             renderTasks();
         },
         (err) => {
             locDot.className = 'dot err';
             locStatus.textContent = err.code === 1
-                ? 'Location: تم رفض الإذن'
-                : 'Location: مش قادر يجيب الموقع';
+                ? 'Location: Permission denied'
+                : 'Location: Unavailable';
             watchId = null;
         },
         {
@@ -293,7 +295,7 @@ function renderTasks() {
     if (filtered.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'empty-state';
-        empty.textContent = 'مفيش تاسكات هنا لسه. اضغط Add New Task عشان تضيف أول تاسك!';
+        empty.textContent = 'No tasks here yet. Click Add New Task to create one!';
         taskList.append(empty);
     } else {
         filtered.forEach((task) => {
@@ -314,9 +316,9 @@ function renderTasks() {
                     );
                     const limit = task.radius || 200;
                     isNear = dist <= limit && !task.done;
-                    distanceText = `على بُعد ${dist} متر (النطاق ${limit}م)`;
+                    distanceText = `${dist}m away (radius: ${limit}m)`;
                 } else {
-                    distanceText = 'مستني تفعيل الموقع لحساب المسافة';
+                    distanceText = 'Enable location to measure distance';
                 }
             }
 
@@ -327,7 +329,7 @@ function renderTasks() {
 
             const tag = document.createElement('span');
             tag.className = 'tag';
-            tag.textContent = task.placeName ? `📍 ${task.placeName}` : 'تاسك';
+            tag.textContent = task.placeName ? `📍 ${task.placeName}` : 'Task';
 
             const actions = document.createElement('div');
             actions.className = 'card-actions';
@@ -336,7 +338,7 @@ function renderTasks() {
             toggleBtn.type = 'button';
             toggleBtn.className = 'icon-btn toggle-btn';
             toggleBtn.textContent = '✓';
-            toggleBtn.title = 'تم';
+            toggleBtn.title = 'Mark as done';
             toggleBtn.addEventListener('click', async () => {
                 const res = await api(`/api/tasks/${task.id}`, {
                     method: 'PATCH',
@@ -350,7 +352,7 @@ function renderTasks() {
             deleteBtn.type = 'button';
             deleteBtn.className = 'icon-btn delete-btn';
             deleteBtn.textContent = '✕';
-            deleteBtn.title = 'حذف';
+            deleteBtn.title = 'Delete task';
             deleteBtn.addEventListener('click', async () => {
                 await api(`/api/tasks/${task.id}`, { method: 'DELETE' });
                 tasks = tasks.filter((t) => t.id !== task.id);
@@ -364,7 +366,7 @@ function renderTasks() {
             title.textContent = task.title;
 
             const note = document.createElement('p');
-            note.textContent = task.note || 'بدون ملاحظات إضافية';
+            note.textContent = task.note || 'No extra notes';
 
             card.append(top, title, note);
 
@@ -420,23 +422,23 @@ taskForm.addEventListener('submit', async (e) => {
 
 useMyLocBtn.addEventListener('click', () => {
     if (!('geolocation' in navigator)) {
-        showBanner('المتصفح مش بيدعم تحديد الموقع');
+        showBanner('Geolocation is not supported by your browser');
         return;
     }
 
-    useMyLocBtn.textContent = 'بيجيب مكانك...';
+    useMyLocBtn.textContent = 'Getting location...';
 
     navigator.geolocation.getCurrentPosition(
         (pos) => {
             latInput.value = pos.coords.latitude.toFixed(6);
             lngInput.value = pos.coords.longitude.toFixed(6);
             userCoords = pos.coords;
-            useMyLocBtn.textContent = 'حط إحداثيات مكاني الحالي';
+            useMyLocBtn.textContent = 'Use My Current Location';
             startLocationWatch();
         },
         () => {
-            useMyLocBtn.textContent = 'حط إحداثيات مكاني الحالي';
-            showBanner('لازم توافق على إذن الـ Location عشان نقدر نجيب مكانك');
+            useMyLocBtn.textContent = 'Use My Current Location';
+            showBanner('Please allow location permission to fill your coordinates');
         },
         { enableHighAccuracy: true }
     );

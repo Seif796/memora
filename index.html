@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -12,7 +12,7 @@
             <div class="brand">
                 <span class="badge">Memora</span>
                 <h1>Memora Tasks</h1>
-                <p class="subtitle">تاسكات ذكية بتفكرك أول ما تقرب من المكان المحدد</p>
+                <p class="subtitle">Location-based tasks that remind you when you get close</p>
             </div>
 
             <div id="user-bar" class="user-bar hidden">
@@ -32,21 +32,21 @@
                 <input
                     id="auth-name"
                     type="text"
-                    placeholder="الاسم الكامل"
+                    placeholder="Full Name"
                     autocomplete="name"
                     class="hidden"
                 >
                 <input
                     id="auth-email"
                     type="email"
-                    placeholder="البريد الإلكتروني (Email)"
+                    placeholder="Email Address"
                     autocomplete="email"
                     required
                 >
                 <input
                     id="auth-password"
                     type="password"
-                    placeholder="كلمة السر (Password)"
+                    placeholder="Password"
                     autocomplete="current-password"
                     required
                 >
@@ -72,15 +72,15 @@
                 <div class="perm-info">
                     <div class="perm-item">
                         <span class="dot" id="loc-dot"></span>
-                        <span id="loc-status">Location: مش متفعل</span>
+                        <span id="loc-status">Location: Not enabled</span>
                     </div>
                     <div class="perm-item">
                         <span class="dot" id="notif-dot"></span>
-                        <span id="notif-status">Notifications: مش متفعلة</span>
+                        <span id="notif-status">Notifications: Not enabled</span>
                     </div>
                 </div>
                 <button type="button" id="enable-perms-btn" class="btn-secondary">
-                    تفعيل الموقع والإشعارات
+                    Enable Location & Alerts
                 </button>
             </section>
 
@@ -90,14 +90,14 @@
                         <input
                             id="task-title"
                             type="text"
-                            placeholder="اكتب اسم التاسك..."
+                            placeholder="Task title..."
                             autocomplete="off"
                             required
                         >
                         <input
                             id="task-note"
                             type="text"
-                            placeholder="تفاصيل أو ملاحظة (اختياري)..."
+                            placeholder="Notes or details (optional)..."
                             autocomplete="off"
                         >
                     </div>
@@ -106,34 +106,34 @@
                         <input
                             id="place-name"
                             type="text"
-                            placeholder="اسم المكان (مثلاً: الجامعة، الشغل)"
+                            placeholder="Place name (e.g. Office, University)"
                             autocomplete="off"
                         >
                         <input
                             id="task-lat"
                             type="number"
                             step="any"
-                            placeholder="Latitude (خط العرض)"
+                            placeholder="Latitude"
                         >
                         <input
                             id="task-lng"
                             type="number"
                             step="any"
-                            placeholder="Longitude (خط الطول)"
+                            placeholder="Longitude"
                         >
                         <input
                             id="task-radius"
                             type="number"
                             min="20"
                             value="200"
-                            placeholder="المسافة بالمتر"
-                            title="نطاق التنبيه بالمتر"
+                            placeholder="Radius (m)"
+                            title="Alert radius in meters"
                         >
                     </div>
 
                     <div class="form-actions">
                         <button type="button" id="use-my-loc-btn" class="btn-secondary">
-                            حط إحداثيات مكاني الحالي
+                            Use My Current Location
                         </button>
                         <button type="submit" class="btn-primary">+ Add New Task</button>
                     </div>
