@@ -57,12 +57,134 @@ async function api(path, options = {}) {
         headers.Authorization = `Bearer ${authToken}`;
     }
 
-    const res = await fetch(path, { ...options, headers });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-        throw new Error(data.error || 'Server connection error');
+    const isFileProtocol = window.location.protocol === 'file:';
+    if (!isFileProtocol) {
+        try {
+            const res = await fetch(path, { ...options, headers });
+            const contentType = res.headers.get('content-type') || '';
+            if (contentType.includes('application/json')) {
+                const data = await res.json();
+                if (!res.ok) {
+                    throw new Error(data.error || 'Request failed');
+                }
+                return data;
+            }
+            // Non-JSON response (e.g. Live Server 404/405) -> fall back to localStorage
+        } catch (err) {
+            if (err && err.message && err.message !== 'Failed to fetch') {
+                throw err;
+            }
+        }
     }
-    return data;
+
+    return localApi(path, options);
+}
+
+function localApi(path, options = {}) {
+    const body = options.body ? JSON.parse(options.body) : {};
+    const method = (options.method || 'GET').toUpperCase();
+    const users = JSON.parse(localStorage.getItem('memora_local_users') || '[]');
+    const sessions = JSON.parse(localStorage.getItem('memora_local_sessions') || '{}');
+    const tasksMap = JSON.parse(localStorage.getItem('memora_local_tasks') || '{}');
+
+    if (method === 'POST' && path === '/api/auth/signup') {
+        const username = String(body.username || '').trim();
+        const email = String(body.email || '').trim().toLowerCase();
+        const phone = String(body.phone || '').trim();
+        const password = String(body.password || '');
+
+        if (!username || !email || phone.length < 10 || password.length < 4) {
+            throw new Error('Please enter a valid username, email, phone number, and password (min 4 characters)');
+        }
+        if (users.some((u) => u.email === email)) {
+            throw new Error('This email is already registered');
+        }
+        if (users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+            throw new Error('This username is already taken');
+        }
+
+        const user = { id: Date.now(), username, email, phone, password };
+        users.push(user);
+        localStorage.setItem('memora_local_users', JSON.stringify(users));
+
+        const token = 'local_' + Math.random().toString(36).slice(2);
+        sessions[token] = user.id;
+        localStorage.setItem('memora_local_sessions', JSON.stringify(sessions));
+        return { token, user: { id: user.id, username, email, phone } };
+    }
+
+    if (method === 'POST' && path === '/api/auth/login') {
+        const identifier = String(body.identifier || '').trim().toLowerCase();
+        const password = String(body.password || '');
+        const user = users.find(
+            (u) => (u.email === identifier || u.username.toLowerCase() === identifier) && u.password === password
+        );
+        if (!user) throw new Error('Invalid email/username or password');
+
+        const token = 'local_' + Math.random().toString(36).slice(2);
+        sessions[token] = user.id;
+        localStorage.setItem('memora_local_sessions', JSON.stringify(sessions));
+        return { token, user: { id: user.id, username: user.username, email: user.email, phone: user.phone } };
+    }
+
+    if (method === 'POST' && path === '/api/auth/signout') {
+        delete sessions[authToken];
+        localStorage.setItem('memora_local_sessions', JSON.stringify(sessions));
+        return { ok: true };
+    }
+
+    const userId = sessions[authToken];
+    const currentUser = users.find((u) => u.id === userId);
+    if (!currentUser) throw new Error('Please sign in first');
+
+    if (method === 'GET' && path === '/api/auth/me') {
+        return { user: { id: currentUser.id, username: currentUser.username, email: currentUser.email, phone: currentUser.phone } };
+    }
+
+    const userTasks = tasksMap[userId] || [];
+    if (method === 'GET' && path === '/api/tasks') {
+        return { tasks: userTasks };
+    }
+
+    if (method === 'POST' && path === '/api/tasks') {
+        const newTask = {
+            id: Date.now(),
+            userId,
+            title: String(body.title || '').trim(),
+            note: String(body.note || '').trim(),
+            placeName: String(body.placeName || '').trim(),
+            lat: typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : null,
+            lng: typeof body.lng === 'number' && Number.isFinite(body.lng) ? body.lng : null,
+            radius: parseInt(body.radius, 10) || 200,
+            done: false,
+            notified: false
+        };
+        userTasks.unshift(newTask);
+        tasksMap[userId] = userTasks;
+        localStorage.setItem('memora_local_tasks', JSON.stringify(tasksMap));
+        return { task: newTask };
+    }
+
+    const match = path.match(/^\/api\/tasks\/(\d+)$/);
+    if (match) {
+        const taskId = Number(match[1]);
+        const task = userTasks.find((t) => t.id === taskId);
+        if (!task) throw new Error('Task not found');
+
+        if (method === 'PATCH') {
+            if (typeof body.done === 'boolean') task.done = body.done;
+            if (typeof body.notified === 'boolean') task.notified = body.notified;
+            localStorage.setItem('memora_local_tasks', JSON.stringify(tasksMap));
+            return { task };
+        }
+        if (method === 'DELETE') {
+            tasksMap[userId] = userTasks.filter((t) => t.id !== taskId);
+            localStorage.setItem('memora_local_tasks', JSON.stringify(tasksMap));
+            return { ok: true };
+        }
+    }
+
+    throw new Error('Not found');
 }
 
 function setAuthLoading(isLoading) {
