@@ -7,3 +7,4 @@ Completed updates:
 - Added browser Geolocation and Notification permission requests, a "Use My Current Location" button, radius input, live distance calculation, and automatic alerts when approaching a task's target location.
 - Converted all UI text, placeholders, messages, and code comments to English.
 - Removed the temporary Node.js server files so the app runs directly as a static frontend on Live Server / Live Share.
+- Designed a custom Memora logo/icon (`favicon.png`) and linked it in `index.html` so it appears as the website's browser tab icon.
