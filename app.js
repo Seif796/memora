@@ -215,7 +215,10 @@ function showAppView(user) {
     authView.classList.add('hidden');
     appView.classList.remove('hidden');
     userBar.classList.remove('hidden');
-    userGreeting.textContent = `Hi, ${user.username}`;
+    userGreeting.innerHTML = '';
+    const bdi = document.createElement('bdi');
+    bdi.textContent = user.username;
+    userGreeting.append('Hi, ', bdi);
 }
 
 authTabs.forEach((tab) => {
@@ -272,7 +275,10 @@ authForm.addEventListener('submit', async (e) => {
         authForm.reset();
 
         showLoadingView();
-        await loadTasks();
+        await Promise.all([
+            loadTasks(),
+            new Promise((resolve) => setTimeout(resolve, 900))
+        ]);
 
         showAppView(data.user);
         updateNotificationUI();
