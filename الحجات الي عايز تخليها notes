@@ -5,5 +5,5 @@ Completed updates:
 - Designed a custom Memora logo/icon (`favicon.png`) and linked it in `index.html` so it appears in the browser tab.
 - Added browser Geolocation and Notification permission requests, a "Use My Current Location" button, radius input, live distance calculation, and automatic alerts when approaching a task's target location.
 - Updated Sign Up to require `username`, `email`, `phone`, and `password`, and updated Log In to accept `email/username` + `password` with a loading spinner before entering the app (`server.js`, `app.js`, `index.html`, `index.css`).
-- Added `termux-setup.sh` and `README.md` instructions to install Chromium (via Alpine `proot-distro`), run the server on Termux, and expose a public HTTPS URL using `cloudflared`.
+- Switched WhatsApp integration (`whatsapp.js`, `package.json`) to lightweight `@whiskeysockets/baileys` so it runs natively and fast on Termux without Chromium or `proot-distro`, printing the WhatsApp pairing code directly in the terminal.
 - Converted all UI text, placeholders, messages, and code comments to English.

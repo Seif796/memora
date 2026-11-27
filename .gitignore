@@ -1,5 +1,6 @@
 .env
 memora-db.json
+auth_info_baileys/
 .wwebjs_auth/
 .wwebjs_cache/
 node_modules/

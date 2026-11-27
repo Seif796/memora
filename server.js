@@ -6,6 +6,7 @@ const os = require('node:os');
 const db = require('./db');
 const {
     initWhatsApp,
+    sendWhatsAppMessage,
     getWhatsAppStatus,
     normalizePhone
 } = require('./whatsapp');
@@ -168,6 +169,11 @@ const server = http.createServer(async (req, res) => {
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
             db.writeDb(data);
+
+            sendWhatsAppMessage(
+                newUser.phone,
+                `Welcome to Memora, ${newUser.username}! Your account is ready.`
+            ).catch(() => {});
 
             return sendJson(res, 201, { token, user: publicUser(newUser) });
         } catch (err) {

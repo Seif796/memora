@@ -1,12 +1,13 @@
 {
   "name": "memora",
   "version": "1.0.0",
-  "description": "Location-aware task manager with WhatsApp OTP sign-in and Termux + Cloudflare Tunnel support",
+  "description": "Location-aware task manager with fast native Termux WhatsApp integration",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
-    "whatsapp-web.js": "^1.26.0"
+    "@whiskeysockets/baileys": "latest",
+    "pino": "latest"
   }
 }

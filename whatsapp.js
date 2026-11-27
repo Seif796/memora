@@ -1,47 +1,15 @@
-const fs = require('node:fs');
 const path = require('node:path');
 
-let Client;
-let LocalAuth;
-try {
-    ({ Client, LocalAuth } = require('whatsapp-web.js'));
-} catch {
-    Client = null;
-    LocalAuth = null;
-}
-
 const state = {
-    status: 'not_initialized', // not_initialized | waiting_for_pairing | ready | error
+    status: 'not_initialized',
     pairingCode: null,
-    client: null
+    sock: null
 };
-
-function findChromiumPath() {
-    if (process.env.CHROMIUM_PATH && fs.existsSync(process.env.CHROMIUM_PATH)) {
-        return process.env.CHROMIUM_PATH;
-    }
-
-    const candidates = [
-        '/usr/bin/chromium-browser',
-        '/usr/bin/chromium',
-        '/data/data/com.termux/files/usr/bin/chromium-browser',
-        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
-    ];
-
-    for (const candidate of candidates) {
-        if (fs.existsSync(candidate)) {
-            return candidate;
-        }
-    }
-
-    return undefined;
-}
 
 function normalizePhone(rawPhone) {
     const digits = String(rawPhone || '').replace(/\D/g, '');
     if (!digits) return '';
-    // Convert Egyptian local numbers (01XXXXXXXXX) to international E.164 without '+'
+    // Convert Egyptian local numbers (01XXXXXXXXX) to E.164 without '+'
     if (digits.startsWith('01') && digits.length === 11) {
         return `2${digits}`;
     }
@@ -51,100 +19,78 @@ function normalizePhone(rawPhone) {
     return digits;
 }
 
-function initWhatsApp() {
-    if (!Client || !LocalAuth) {
+async function initWhatsApp() {
+    let baileys;
+    let pino;
+    try {
+        baileys = await import('@whiskeysockets/baileys');
+        pino = (await import('pino')).default;
+    } catch {
         state.status = 'missing_dependency';
-        console.log('[WhatsApp] whatsapp-web.js is not installed yet.');
-        console.log('[WhatsApp] Install it with: PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true npm install whatsapp-web.js');
+        console.log('[WhatsApp] Run "npm install" first to enable WhatsApp.');
         return;
     }
 
+    const makeWASocket = baileys.default?.default || baileys.default || baileys.makeWASocket;
+    const { useMultiFileAuthState, DisconnectReason } = baileys;
+
     const botPhone = normalizePhone(process.env.WHATSAPP_BOT_PHONE || '');
-    const authDir = path.join(__dirname, '.wwebjs_auth');
-    const hasSavedSession = fs.existsSync(path.join(authDir, 'session'));
-    const executablePath = findChromiumPath();
+    const authDir = path.join(__dirname, 'auth_info_baileys');
 
-    const clientOptions = {
-        authStrategy: new LocalAuth({ dataPath: authDir }),
-        puppeteer: {
-            headless: true,
-            executablePath,
-            args: [
-                '--no-sandbox',
-                '--disable-setuid-sandbox',
-                '--disable-dev-shm-usage',
-                '--disable-accelerated-2d-canvas',
-                '--no-first-run',
-                '--no-zygote',
-                '--disable-gpu'
-            ]
+    const { state: authState, saveCreds } = await useMultiFileAuthState(authDir);
+
+    const sock = makeWASocket({
+        auth: authState,
+        printQRInTerminal: false,
+        logger: pino({ level: 'silent' })
+    });
+
+    state.sock = sock;
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', (update) => {
+        const { connection, lastDisconnect } = update;
+
+        if (connection === 'close') {
+            const statusCode = lastDisconnect?.error?.output?.statusCode;
+            const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+            state.status = 'disconnected';
+            if (shouldReconnect) {
+                setTimeout(() => initWhatsApp(), 2000);
+            }
+        } else if (connection === 'open') {
+            state.status = 'ready';
+            state.pairingCode = null;
+            console.log('[WhatsApp] Connected and ready!');
         }
-    };
+    });
 
-    if (!hasSavedSession && botPhone) {
-        clientOptions.pairWithPhoneNumber = {
-            phoneNumber: botPhone,
-            showNotification: true
-        };
-        console.log(`[WhatsApp] Requesting pairing code for +${botPhone}...`);
+    if (!sock.authState.creds.registered && botPhone) {
+        setTimeout(async () => {
+            try {
+                const code = await sock.requestPairingCode(botPhone);
+                state.status = 'waiting_for_pairing';
+                state.pairingCode = code;
+                console.log('\n==========================================');
+                console.log(`WHATSAPP PAIRING CODE: ${code}`);
+                console.log('Open WhatsApp -> Linked Devices -> Link a Device -> Link with phone number');
+                console.log('==========================================\n');
+            } catch (err) {
+                state.status = 'error';
+                console.error('[WhatsApp] Failed to get pairing code:', err.message);
+            }
+        }, 2500);
     }
-
-    const client = new Client(clientOptions);
-    state.client = client;
-
-    client.on('pairing_code', (code) => {
-        state.status = 'waiting_for_pairing';
-        state.pairingCode = code;
-        console.log('\n==========================================');
-        console.log(`WHATSAPP PAIRING CODE: ${code}`);
-        console.log('Open WhatsApp -> Linked Devices -> Link a Device -> Link with phone number');
-        console.log('Enter this code on your phone.');
-        console.log('==========================================\n');
-    });
-
-    client.on('qr', (qr) => {
-        if (!botPhone) {
-            state.status = 'waiting_for_qr';
-            console.log('[WhatsApp] QR generated (set WHATSAPP_BOT_PHONE in .env to use phone pairing code):', qr);
-        }
-    });
-
-    client.on('ready', () => {
-        state.status = 'ready';
-        state.pairingCode = null;
-        console.log('[WhatsApp] Client is ready and connected!');
-    });
-
-    client.on('auth_failure', (msg) => {
-        state.status = 'error';
-        console.error('[WhatsApp] Auth failure:', msg);
-    });
-
-    client.on('disconnected', (reason) => {
-        state.status = 'disconnected';
-        console.log('[WhatsApp] Disconnected:', reason);
-    });
-
-    client.initialize().catch((err) => {
-        state.status = 'error';
-        console.error('[WhatsApp] Failed to start Chromium/WhatsApp:', err.message);
-    });
 }
 
-async function sendWhatsAppCode(rawPhone, code) {
+async function sendWhatsAppMessage(rawPhone, text) {
     const phone = normalizePhone(rawPhone);
-    if (!phone) {
-        throw new Error('Invalid phone number');
+    if (!phone || !state.sock || state.status !== 'ready') {
+        return false;
     }
-
-    if (!state.client || state.status !== 'ready') {
-        throw new Error('WhatsApp bot is not connected yet. Check server terminal for the pairing code.');
-    }
-
-    const chatId = `${phone}@c.us`;
-    const message = `Your Memora verification code is: ${code}\nThis code expires in 5 minutes.`;
-    await state.client.sendMessage(chatId, message);
-    return phone;
+    const jid = `${phone}@s.whatsapp.net`;
+    await state.sock.sendMessage(jid, { text });
+    return true;
 }
 
 function getWhatsAppStatus() {
@@ -156,7 +102,7 @@ function getWhatsAppStatus() {
 
 module.exports = {
     initWhatsApp,
-    sendWhatsAppCode,
+    sendWhatsAppMessage,
     getWhatsAppStatus,
     normalizePhone
 };
