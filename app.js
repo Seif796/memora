@@ -150,10 +150,7 @@ authForm.addEventListener('submit', async (e) => {
         authForm.reset();
 
         showLoadingView();
-        await Promise.all([
-            loadTasks(),
-            new Promise((resolve) => setTimeout(resolve, 600))
-        ]);
+        await loadTasks();
 
         showAppView(data.user);
         updateNotificationUI();
