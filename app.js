@@ -1,7 +1,9 @@
-const TOKEN_KEY = 'memora_auth_token';
+const USERS_KEY = 'memora_users_v1';
+const CURRENT_USER_KEY = 'memora_current_user_v1';
 
-// Remove legacy local-only storage if present
+// Clean up legacy local-only storage if present
 localStorage.removeItem('memora_tasks_v1');
+localStorage.removeItem('memora_auth_token');
 
 // Auth elements
 const authView = document.getElementById('auth-view');
@@ -43,24 +45,45 @@ const notifDot = document.getElementById('notif-dot');
 const notifStatus = document.getElementById('notif-status');
 
 let authMode = 'signin';
-let authToken = localStorage.getItem(TOKEN_KEY) || '';
+let currentUser = null;
 let tasks = [];
 let currentFilter = 'all';
 let userCoords = null;
 let watchId = null;
 
-async function api(path, options = {}) {
-    const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-    if (authToken) {
-        headers.Authorization = `Bearer ${authToken}`;
+function getUsers() {
+    try {
+        return JSON.parse(localStorage.getItem(USERS_KEY)) || [];
+    } catch {
+        return [];
+    }
+}
+
+function saveUsers(users) {
+    localStorage.setItem(USERS_KEY, JSON.stringify(users));
+}
+
+function getTasksKey() {
+    return `memora_tasks_${currentUser.email}`;
+}
+
+function loadTasks() {
+    if (!currentUser) {
+        tasks = [];
+        return;
     }
 
-    const res = await fetch(path, { ...options, headers });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-        throw new Error(data.error || 'Server connection error');
+    try {
+        tasks = JSON.parse(localStorage.getItem(getTasksKey())) || [];
+    } catch {
+        tasks = [];
     }
-    return data;
+    renderTasks();
+}
+
+function saveTasks() {
+    if (!currentUser) return;
+    localStorage.setItem(getTasksKey(), JSON.stringify(tasks));
 }
 
 function showAuthView() {
@@ -70,6 +93,7 @@ function showAuthView() {
 }
 
 function showAppView(user) {
+    currentUser = user;
     authView.classList.add('hidden');
     appView.classList.remove('hidden');
     userBar.classList.remove('hidden');
@@ -91,54 +115,69 @@ authTabs.forEach((tab) => {
     });
 });
 
-authForm.addEventListener('submit', async (e) => {
+authForm.addEventListener('submit', (e) => {
     e.preventDefault();
     authError.classList.add('hidden');
 
-    const payload = {
-        email: authEmail.value.trim(),
-        password: authPassword.value
-    };
+    const email = authEmail.value.trim().toLowerCase();
+    const password = authPassword.value;
+    const users = getUsers();
 
     if (authMode === 'signup') {
-        payload.name = authName.value.trim();
-    }
+        const name = authName.value.trim();
+        if (!name || !email || password.length < 4) {
+            authError.textContent = 'Please enter your name, email, and a password (min 4 characters)';
+            authError.classList.remove('hidden');
+            return;
+        }
 
-    try {
-        const endpoint = authMode === 'signup' ? '/api/signup' : '/api/signin';
-        const data = await api(endpoint, {
-            method: 'POST',
-            body: JSON.stringify(payload)
-        });
+        if (users.some((u) => u.email === email)) {
+            authError.textContent = 'An account with this email already exists';
+            authError.classList.remove('hidden');
+            return;
+        }
 
-        authToken = data.token;
-        localStorage.setItem(TOKEN_KEY, authToken);
+        const newUser = { id: Date.now(), name, email, password };
+        users.push(newUser);
+        saveUsers(users);
+
+        const sessionUser = { id: newUser.id, name: newUser.name, email: newUser.email };
+        localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(sessionUser));
         authForm.reset();
 
-        showAppView(data.user);
-        await loadTasks();
+        showAppView(sessionUser);
+        loadTasks();
         updateNotificationUI();
         requestPermissions();
-    } catch (err) {
-        authError.textContent = err.message;
-        authError.classList.remove('hidden');
+        return;
     }
+
+    const found = users.find((u) => u.email === email && u.password === password);
+    if (!found) {
+        authError.textContent = 'Invalid email or password';
+        authError.classList.remove('hidden');
+        return;
+    }
+
+    const sessionUser = { id: found.id, name: found.name, email: found.email };
+    localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(sessionUser));
+    authForm.reset();
+
+    showAppView(sessionUser);
+    loadTasks();
+    updateNotificationUI();
+    requestPermissions();
 });
 
-signoutBtn.addEventListener('click', async () => {
-    try {
-        await api('/api/signout', { method: 'POST' });
-    } catch {
-        // Ignore network errors during signout
-    }
-
-    authToken = '';
-    localStorage.removeItem(TOKEN_KEY);
+signoutBtn.addEventListener('click', () => {
+    currentUser = null;
     tasks = [];
+    localStorage.removeItem(CURRENT_USER_KEY);
     if (watchId !== null) {
         navigator.geolocation.clearWatch(watchId);
         watchId = null;
     }
+    alertBox.classList.add('hidden');
     showAuthView();
 });
 
@@ -177,8 +216,10 @@ function sendReminder(task, distance) {
     }
 }
 
-async function checkNearbyTasks() {
+function checkNearbyTasks() {
     if (!userCoords) return;
+
+    let changed = false;
 
     for (const task of tasks) {
         if (task.done || task.lat === null || task.lng === null) continue;
@@ -194,20 +235,16 @@ async function checkNearbyTasks() {
 
         if (distance <= limit && !task.notified) {
             task.notified = true;
+            changed = true;
             sendReminder(task, distance);
-            api(`/api/tasks/${task.id}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ notified: true })
-            }).catch(() => {});
         } else if (distance > limit && task.notified) {
             // Reset once user leaves the area so it can trigger again later
             task.notified = false;
-            api(`/api/tasks/${task.id}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ notified: false })
-            }).catch(() => {});
+            changed = true;
         }
     }
+
+    if (changed) saveTasks();
 }
 
 function updateNotificationUI() {
@@ -277,12 +314,6 @@ async function requestPermissions() {
     updateNotificationUI();
 }
 
-async function loadTasks() {
-    const data = await api('/api/tasks');
-    tasks = data.tasks;
-    renderTasks();
-}
-
 function renderTasks() {
     taskList.innerHTML = '';
 
@@ -339,12 +370,9 @@ function renderTasks() {
             toggleBtn.className = 'icon-btn toggle-btn';
             toggleBtn.textContent = '✓';
             toggleBtn.title = 'Mark as done';
-            toggleBtn.addEventListener('click', async () => {
-                const res = await api(`/api/tasks/${task.id}`, {
-                    method: 'PATCH',
-                    body: JSON.stringify({ done: !task.done })
-                });
-                task.done = res.task.done;
+            toggleBtn.addEventListener('click', () => {
+                task.done = !task.done;
+                saveTasks();
                 renderTasks();
             });
 
@@ -353,9 +381,9 @@ function renderTasks() {
             deleteBtn.className = 'icon-btn delete-btn';
             deleteBtn.textContent = '✕';
             deleteBtn.title = 'Delete task';
-            deleteBtn.addEventListener('click', async () => {
-                await api(`/api/tasks/${task.id}`, { method: 'DELETE' });
+            deleteBtn.addEventListener('click', () => {
                 tasks = tasks.filter((t) => t.id !== task.id);
+                saveTasks();
                 renderTasks();
             });
 
@@ -385,7 +413,7 @@ function renderTasks() {
     doneCount.textContent = tasks.filter((t) => t.done).length;
 }
 
-taskForm.addEventListener('submit', async (e) => {
+taskForm.addEventListener('submit', (e) => {
     e.preventDefault();
 
     const title = titleInput.value.trim();
@@ -395,29 +423,27 @@ taskForm.addEventListener('submit', async (e) => {
     const lngVal = lngInput.value.trim();
     const hasCoords = latVal !== '' && lngVal !== '';
 
-    try {
-        const data = await api('/api/tasks', {
-            method: 'POST',
-            body: JSON.stringify({
-                title,
-                note: noteInput.value.trim(),
-                placeName: placeInput.value.trim(),
-                lat: hasCoords ? parseFloat(latVal) : null,
-                lng: hasCoords ? parseFloat(lngVal) : null,
-                radius: parseInt(radiusInput.value, 10) || 200
-            })
-        });
+    const newTask = {
+        id: Date.now(),
+        title,
+        note: noteInput.value.trim(),
+        placeName: placeInput.value.trim(),
+        lat: hasCoords ? parseFloat(latVal) : null,
+        lng: hasCoords ? parseFloat(lngVal) : null,
+        radius: parseInt(radiusInput.value, 10) || 200,
+        done: false,
+        notified: false
+    };
 
-        tasks.unshift(data.task);
-        taskForm.reset();
-        radiusInput.value = 200;
-        titleInput.focus();
+    tasks.unshift(newTask);
+    saveTasks();
 
-        checkNearbyTasks();
-        renderTasks();
-    } catch (err) {
-        showBanner(err.message);
-    }
+    taskForm.reset();
+    radiusInput.value = 200;
+    titleInput.focus();
+
+    checkNearbyTasks();
+    renderTasks();
 });
 
 useMyLocBtn.addEventListener('click', () => {
@@ -460,23 +486,21 @@ filterBtns.forEach((btn) => {
     });
 });
 
-async function init() {
-    if (!authToken) {
-        showAuthView();
-        return;
+function init() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(CURRENT_USER_KEY));
+        if (saved && saved.email) {
+            showAppView(saved);
+            loadTasks();
+            updateNotificationUI();
+            requestPermissions();
+            return;
+        }
+    } catch {
+        localStorage.removeItem(CURRENT_USER_KEY);
     }
 
-    try {
-        const data = await api('/api/me');
-        showAppView(data.user);
-        await loadTasks();
-        updateNotificationUI();
-        requestPermissions();
-    } catch {
-        authToken = '';
-        localStorage.removeItem(TOKEN_KEY);
-        showAuthView();
-    }
+    showAuthView();
 }
 
 init();

@@ -1,1 +1,9 @@
-Abdullah, I've finished some great updates. Please check them out and let me know if they look good. Install Live Share—you'll find the site running—and let me know your thoughts
+Abdullah, I've finished some great updates. Please check them out and let me know if they look good. Install Live Share you'll find the site running and let me know your thoughts
+
+Completed updates:
+- Redesigned Memora UI (`index.html`, `index.css`) with a dark theme, task cards, stats, and `Add New Task` buttons.
+- Added Sign In / Sign Up and Sign Out flows with per-user task storage in `localStorage` (`app.js`).
+- Removed the default Docker sample card so the task list starts clean.
+- Added browser Geolocation and Notification permission requests, a "Use My Current Location" button, radius input, live distance calculation, and automatic alerts when approaching a task's target location.
+- Converted all UI text, placeholders, messages, and code comments to English.
+- Removed the temporary Node.js server files so the app runs directly as a static frontend on Live Server / Live Share.
