@@ -7,10 +7,18 @@
     <link rel="canonical" href="https://seif796.github.io/memora/">
     <link rel="icon" type="image/png" href="favicon.png">
     <link rel="apple-touch-icon" href="favicon.png">
-    <link rel="stylesheet" href="index.css?v=3">
+    <link rel="stylesheet" href="index.css?v=4">
 </head>
 <body>
     <main class="app">
+        <div id="update-banner" class="update-banner card-surface hidden">
+            <div class="update-text">
+                <strong id="update-title">New Update Available</strong>
+                <p id="update-notes"></p>
+            </div>
+            <button type="button" id="apply-update-btn" class="btn-primary">Update Now</button>
+        </div>
+
         <header class="header">
             <div class="brand">
                 <span class="badge">Memora</span>
@@ -20,6 +28,7 @@
 
             <div id="user-bar" class="user-bar hidden">
                 <span id="user-greeting" class="user-name"></span>
+                <button type="button" id="admin-toggle-btn" class="btn-secondary hidden">Control Panel</button>
                 <button type="button" id="signout-btn" class="btn-secondary">Sign Out</button>
             </div>
         </header>
@@ -195,10 +204,19 @@
                 <button type="button" id="quick-add-btn" class="btn-secondary">Add New Task</button>
             </section>
 
+            <section id="admin-panel" class="admin-panel card-surface hidden">
+                <div class="admin-header">
+                    <h2>System Control Panel</h2>
+                    <span id="system-version-badge" class="tag">v1.0.0</span>
+                </div>
+                <div class="admin-stats" id="admin-stats"></div>
+                <div class="admin-users" id="admin-users"></div>
+            </section>
+
             <section id="task-list" class="task-grid"></section>
         </div>
     </main>
 
-    <script src="app.js?v=3"></script>
+    <script src="app.js?v=4"></script>
 </body>
 </html>

@@ -20,6 +20,16 @@ const appView = document.getElementById('app-view');
 const userBar = document.getElementById('user-bar');
 const userGreeting = document.getElementById('user-greeting');
 const signoutBtn = document.getElementById('signout-btn');
+const adminToggleBtn = document.getElementById('admin-toggle-btn');
+const adminPanel = document.getElementById('admin-panel');
+const adminStats = document.getElementById('admin-stats');
+const adminUsers = document.getElementById('admin-users');
+const systemVersionBadge = document.getElementById('system-version-badge');
+
+const updateBanner = document.getElementById('update-banner');
+const updateTitle = document.getElementById('update-title');
+const updateNotes = document.getElementById('update-notes');
+const applyUpdateBtn = document.getElementById('apply-update-btn');
 
 const authTabsContainer = document.querySelector('.auth-tabs');
 const authTabs = document.querySelectorAll('.auth-tab');
@@ -65,6 +75,7 @@ const notifStatus = document.getElementById('notif-status');
 
 let authMode = 'login';
 let authToken = localStorage.getItem(TOKEN_KEY) || '';
+let currentUser = null;
 let pendingOtpPhone = '';
 let tasks = [];
 let currentFilter = 'all';
@@ -253,6 +264,7 @@ function showLoadingView() {
 }
 
 function showAppView(user) {
+    currentUser = user;
     loadingView.classList.add('hidden');
     authView.classList.add('hidden');
     appView.classList.remove('hidden');
@@ -261,7 +273,77 @@ function showAppView(user) {
     const bdi = document.createElement('bdi');
     bdi.textContent = user.username;
     userGreeting.append('Hi, ', bdi);
+    adminToggleBtn.classList.toggle('hidden', user.role !== 'admin');
+    adminPanel.classList.add('hidden');
 }
+
+async function checkForUpdates() {
+    try {
+        const res = await fetch(`${API_BASE}/api/update/check`);
+        if (!res.ok) return;
+        const info = await res.json();
+        if (info.hasUpdate) {
+            updateTitle.textContent = `New Update Available: v${info.latestVersion}`;
+            updateNotes.textContent = info.notes || 'A new version of Memora is ready.';
+            updateBanner.classList.remove('hidden');
+        }
+    } catch {
+        // Ignore if running in offline/static mode
+    }
+}
+
+applyUpdateBtn.addEventListener('click', async () => {
+    applyUpdateBtn.disabled = true;
+    applyUpdateBtn.textContent = 'Updating...';
+    try {
+        await api('/api/update/apply', { method: 'POST' });
+        updateNotes.textContent = 'Update installed! Reloading...';
+        setTimeout(() => window.location.reload(), 2200);
+    } catch (err) {
+        applyUpdateBtn.disabled = false;
+        applyUpdateBtn.textContent = 'Update Now';
+        showBanner(err.message);
+    }
+});
+
+async function loadAdminOverview() {
+    try {
+        const data = await api('/api/admin/overview');
+        systemVersionBadge.textContent = `v${data.version.version}`;
+        adminStats.textContent = `Users: ${data.users.length} | Tasks: ${data.tasks.length} | WhatsApp: ${data.whatsapp.status} | Telegram: ${data.telegramEnabled ? 'active' : 'off'}`;
+        adminUsers.innerHTML = '';
+
+        data.users.forEach((u) => {
+            const row = document.createElement('div');
+            row.className = 'admin-user-row';
+
+            const info = document.createElement('span');
+            info.textContent = `${u.username} (${u.email}) [${u.role}]`;
+
+            row.append(info);
+            if (u.id !== currentUser.id) {
+                const del = document.createElement('button');
+                del.type = 'button';
+                del.className = 'btn-secondary';
+                del.textContent = 'Remove';
+                del.addEventListener('click', async () => {
+                    await api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+                    loadAdminOverview();
+                });
+                row.append(del);
+            }
+            adminUsers.append(row);
+        });
+    } catch (err) {
+        showBanner(err.message);
+    }
+}
+
+adminToggleBtn.addEventListener('click', () => {
+    const willOpen = adminPanel.classList.contains('hidden');
+    adminPanel.classList.toggle('hidden');
+    if (willOpen) loadAdminOverview();
+});
 
 authTabs.forEach((tab) => {
     tab.addEventListener('click', () => {
@@ -319,13 +401,29 @@ authForm.addEventListener('submit', async (e) => {
             body: JSON.stringify(payload)
         });
 
-        pendingOtpPhone = data.phone;
-        otpInfo.textContent = `A 6-digit verification code has been sent on WhatsApp to ${data.phone}. Enter it below:`;
+        if (data.requiresOtp) {
+            pendingOtpPhone = data.phone;
+            otpInfo.textContent = `A 6-digit verification code has been sent on WhatsApp to ${data.phone}. Enter it below:`;
+            authForm.classList.add('hidden');
+            otpForm.classList.remove('hidden');
+            otpError.classList.add('hidden');
+            authOtp.focus();
+            return;
+        }
 
-        authForm.classList.add('hidden');
-        otpForm.classList.remove('hidden');
-        otpError.classList.add('hidden');
-        authOtp.focus();
+        authToken = data.token;
+        localStorage.setItem(TOKEN_KEY, authToken);
+        authForm.reset();
+
+        showLoadingView();
+        await Promise.all([
+            loadTasks(),
+            new Promise((resolve) => setTimeout(resolve, 900))
+        ]);
+
+        showAppView(data.user);
+        updateNotificationUI();
+        requestPermissions();
     } catch (err) {
         authError.textContent = err.message;
         authError.classList.remove('hidden');
@@ -711,6 +809,8 @@ filterBtns.forEach((btn) => {
 });
 
 async function init() {
+    checkForUpdates();
+
     if (!authToken) {
         showAuthView();
         return;

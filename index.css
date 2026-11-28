@@ -586,6 +586,62 @@ button:active:not(:disabled) {
     border-radius: 16px;
 }
 
+.update-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    border-color: var(--accent);
+    background: rgba(79, 195, 247, 0.12);
+    animation: fadeUp 0.35s ease both;
+}
+
+.update-text p {
+    color: var(--muted);
+    font-size: 0.9rem;
+    margin-top: 2px;
+}
+
+.admin-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    animation: fadeUp 0.3s ease both;
+}
+
+.admin-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.admin-stats {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 0.9rem;
+    color: var(--muted);
+}
+
+.admin-users {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.admin-user-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    background: #14171d;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    font-size: 0.9rem;
+}
+
 @media (max-width: 720px) {
     .form-row,
     .location-row {

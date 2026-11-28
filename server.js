@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
+const { execFile } = require('node:child_process');
 const db = require('./db');
 const {
     initWhatsApp,
@@ -39,12 +40,17 @@ function loadEnv() {
 loadEnv();
 
 const PORT = Number(process.env.PORT) || 3000;
+const REQUIRE_OTP = process.env.REQUIRE_OTP === 'true';
+const REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/Seif796/memora/main/version.json';
+const REMOTE_TARBALL_URL = 'https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz';
+
 const PUBLIC_FILES = {
     '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
     '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8' },
     '/index.css': { file: 'index.css', type: 'text/css; charset=utf-8' },
     '/app.js': { file: 'app.js', type: 'application/javascript; charset=utf-8' },
-    '/favicon.png': { file: 'favicon.png', type: 'image/png' }
+    '/favicon.png': { file: 'favicon.png', type: 'image/png' },
+    '/version.json': { file: 'version.json', type: 'application/json; charset=utf-8' }
 };
 
 function sendJson(res, statusCode, data) {
@@ -99,7 +105,8 @@ function publicUser(user) {
         id: user.id,
         username: user.username,
         email: user.email,
-        phone: user.phone
+        phone: user.phone || '',
+        role: user.role || 'user'
     };
 }
 
@@ -114,6 +121,44 @@ function getAuthUser(req) {
 
     const user = data.users.find((u) => u.id === session.userId);
     return user ? publicUser(user) : null;
+}
+
+function getLocalVersion() {
+    try {
+        const raw = fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8');
+        return JSON.parse(raw);
+    } catch {
+        return { version: '1.0.0', notes: '' };
+    }
+}
+
+function isNewerVersion(remoteVer, localVer) {
+    const r = String(remoteVer || '0.0.0').split('.').map(Number);
+    const l = String(localVer || '0.0.0').split('.').map(Number);
+    for (let i = 0; i < 3; i++) {
+        if ((r[i] || 0) > (l[i] || 0)) return true;
+        if ((r[i] || 0) < (l[i] || 0)) return false;
+    }
+    return false;
+}
+
+async function applyRemoteUpdate() {
+    const tmpArchive = path.join(os.tmpdir(), `memora-update-${Date.now()}.tar.gz`);
+    const res = await fetch(REMOTE_TARBALL_URL);
+    if (!res.ok) throw new Error('Failed to download update from GitHub');
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    fs.writeFileSync(tmpArchive, buf);
+
+    await new Promise((resolve, reject) => {
+        execFile(
+            'tar',
+            ['-xzf', tmpArchive, '--strip-components=1', '-C', __dirname],
+            (err) => (err ? reject(err) : resolve())
+        );
+    });
+
+    fs.unlink(tmpArchive, () => {});
 }
 
 const server = http.createServer(async (req, res) => {
@@ -144,11 +189,51 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
+    // Check for remote updates
+    if (req.method === 'GET' && pathname === '/api/update/check') {
+        const local = getLocalVersion();
+        try {
+            const remoteRes = await fetch(`${REMOTE_VERSION_URL}?t=${Date.now()}`);
+            if (!remoteRes.ok) throw new Error('Could not fetch remote version');
+            const remote = await remoteRes.json();
+            return sendJson(res, 200, {
+                currentVersion: local.version,
+                latestVersion: remote.version,
+                notes: remote.notes || '',
+                hasUpdate: isNewerVersion(remote.version, local.version)
+            });
+        } catch {
+            return sendJson(res, 200, {
+                currentVersion: local.version,
+                latestVersion: local.version,
+                notes: local.notes || '',
+                hasUpdate: false
+            });
+        }
+    }
+
+    // Apply update (Admin only)
+    if (req.method === 'POST' && pathname === '/api/update/apply') {
+        const user = getAuthUser(req);
+        if (!user || user.role !== 'admin') {
+            return sendJson(res, 403, { error: 'Admin access required to update the system' });
+        }
+
+        try {
+            await applyRemoteUpdate();
+            sendJson(res, 200, { ok: true, message: 'Update installed! Reloading...' });
+            setTimeout(() => process.exit(42), 500);
+        } catch (err) {
+            return sendJson(res, 500, { error: err.message });
+        }
+        return;
+    }
+
     if (req.method === 'GET' && pathname === '/api/whatsapp/status') {
         return sendJson(res, 200, getWhatsAppStatus());
     }
 
-    // Sign Up (username, email, phone, password) -> sends WhatsApp OTP
+    // Sign Up (username, email, phone, password)
     if (req.method === 'POST' && pathname === '/api/auth/signup') {
         try {
             const body = await readBody(req);
@@ -176,36 +261,42 @@ const server = http.createServer(async (req, res) => {
                 username,
                 email,
                 phone,
+                role: data.users.length === 0 ? 'admin' : 'user',
                 passwordHash: hashPassword(password),
                 createdAt: new Date().toISOString()
             };
 
             data.users.push(newUser);
-            const code = String(crypto.randomInt(100000, 999999));
-            data.otps = data.otps.filter((o) => o.phone !== phone);
-            data.otps.push({ phone, userId: newUser.id, code, expiresAt: Date.now() + 5 * 60 * 1000 });
-            db.writeDb(data);
-
-            const sent = await sendWhatsAppMessage(
-                phone,
-                `Your Memora verification code is: ${code}\nValid for 5 minutes.`
-            ).catch(() => false);
-
-            if (!sent) {
-                console.log(`[OTP] WhatsApp not linked yet. Verification code for ${phone}: ${code}`);
-            }
 
             sendTelegramMessage(
                 `New Memora Sign Up\nUsername: ${username}\nEmail: ${email}\nPhone: ${phone}`
             ).catch(() => {});
 
-            return sendJson(res, 201, { requiresOtp: true, phone });
+            if (REQUIRE_OTP) {
+                const code = String(crypto.randomInt(100000, 999999));
+                data.otps = data.otps.filter((o) => o.phone !== phone);
+                data.otps.push({ phone, userId: newUser.id, code, expiresAt: Date.now() + 5 * 60 * 1000 });
+                db.writeDb(data);
+
+                await sendWhatsAppMessage(
+                    phone,
+                    `Your Memora verification code is: ${code}\nValid for 5 minutes.`
+                ).catch(() => {});
+
+                return sendJson(res, 201, { requiresOtp: true, phone });
+            }
+
+            const token = crypto.randomBytes(24).toString('hex');
+            data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
+            db.writeDb(data);
+
+            return sendJson(res, 201, { token, user: publicUser(newUser) });
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
         }
     }
 
-    // Log In (email or username + password) -> sends WhatsApp OTP
+    // Log In (email or username + password)
     if (req.method === 'POST' && pathname === '/api/auth/login') {
         try {
             const body = await readBody(req);
@@ -227,21 +318,25 @@ const server = http.createServer(async (req, res) => {
                 return sendJson(res, 401, { error: 'Invalid email/username or password' });
             }
 
-            const code = String(crypto.randomInt(100000, 999999));
-            data.otps = data.otps.filter((o) => o.phone !== user.phone);
-            data.otps.push({ phone: user.phone, userId: user.id, code, expiresAt: Date.now() + 5 * 60 * 1000 });
-            db.writeDb(data);
+            if (REQUIRE_OTP && user.phone) {
+                const code = String(crypto.randomInt(100000, 999999));
+                data.otps = data.otps.filter((o) => o.phone !== user.phone);
+                data.otps.push({ phone: user.phone, userId: user.id, code, expiresAt: Date.now() + 5 * 60 * 1000 });
+                db.writeDb(data);
 
-            const sent = await sendWhatsAppMessage(
-                user.phone,
-                `Your Memora login code is: ${code}\nValid for 5 minutes.`
-            ).catch(() => false);
+                await sendWhatsAppMessage(
+                    user.phone,
+                    `Your Memora login code is: ${code}\nValid for 5 minutes.`
+                ).catch(() => {});
 
-            if (!sent) {
-                console.log(`[OTP] WhatsApp not linked yet. Login code for ${user.phone}: ${code}`);
+                return sendJson(res, 200, { requiresOtp: true, phone: user.phone });
             }
 
-            return sendJson(res, 200, { requiresOtp: true, phone: user.phone });
+            const token = crypto.randomBytes(24).toString('hex');
+            data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
+            db.writeDb(data);
+
+            return sendJson(res, 200, { token, user: publicUser(user) });
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
         }
@@ -265,9 +360,7 @@ const server = http.createServer(async (req, res) => {
             }
 
             const user = data.users.find((u) => u.id === otpEntry.userId);
-            if (!user) {
-                return sendJson(res, 404, { error: 'User not found' });
-            }
+            if (!user) return sendJson(res, 404, { error: 'User not found' });
 
             data.otps = data.otps.filter((o) => o.phone !== phone);
             const token = crypto.randomBytes(24).toString('hex');
@@ -295,6 +388,39 @@ const server = http.createServer(async (req, res) => {
             db.writeDb(data);
         }
         return sendJson(res, 200, { ok: true });
+    }
+
+    // Admin Control Panel routes
+    if (pathname.startsWith('/api/admin')) {
+        const user = getAuthUser(req);
+        if (!user || user.role !== 'admin') {
+            return sendJson(res, 403, { error: 'Admin access required' });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/admin/overview') {
+            const data = db.readDb();
+            return sendJson(res, 200, {
+                users: data.users.map(publicUser),
+                tasks: data.tasks,
+                whatsapp: getWhatsAppStatus(),
+                telegramEnabled: Boolean(process.env.TELEGRAM_BOT_TOKEN),
+                version: getLocalVersion()
+            });
+        }
+
+        const userMatch = pathname.match(/^\/api\/admin\/users\/(\d+)$/);
+        if (userMatch && req.method === 'DELETE') {
+            const targetId = Number(userMatch[1]);
+            if (targetId === user.id) {
+                return sendJson(res, 400, { error: 'Cannot delete your own admin account' });
+            }
+            const data = db.readDb();
+            data.users = data.users.filter((u) => u.id !== targetId);
+            data.sessions = data.sessions.filter((s) => s.userId !== targetId);
+            data.tasks = data.tasks.filter((t) => t.userId !== targetId);
+            db.writeDb(data);
+            return sendJson(res, 200, { ok: true });
+        }
     }
 
     // Tasks API
@@ -387,7 +513,8 @@ function getLocalIPs() {
 }
 
 server.listen(PORT, () => {
-    console.log(`Memora server running at http://localhost:${PORT}`);
+    const { version } = getLocalVersion();
+    console.log(`Memora v${version} running at http://localhost:${PORT}`);
     getLocalIPs().forEach((ip) => {
         console.log(`Network access: http://${ip}:${PORT}`);
     });
