@@ -50,6 +50,7 @@ const PUBLIC_FILES = {
     '/index.css': { file: 'index.css', type: 'text/css; charset=utf-8' },
     '/app.js': { file: 'app.js', type: 'application/javascript; charset=utf-8' },
     '/favicon.png': { file: 'favicon.png', type: 'image/png' },
+    '/manifest.json': { file: 'manifest.json', type: 'application/manifest+json; charset=utf-8' },
     '/version.json': { file: 'version.json', type: 'application/json; charset=utf-8' }
 };
 
