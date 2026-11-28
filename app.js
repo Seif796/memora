@@ -31,13 +31,8 @@ const updateTitle = document.getElementById('update-title');
 const updateNotes = document.getElementById('update-notes');
 const applyUpdateBtn = document.getElementById('apply-update-btn');
 
-const authTabsContainer = document.querySelector('.auth-tabs');
-const authTabs = document.querySelectorAll('.auth-tab');
 const authForm = document.getElementById('auth-form');
 const authIdentifier = document.getElementById('auth-identifier');
-const authUsername = document.getElementById('auth-username');
-const authEmail = document.getElementById('auth-email');
-const authPhone = document.getElementById('auth-phone');
 const authPassword = document.getElementById('auth-password');
 const authError = document.getElementById('auth-error');
 const authSubmitBtn = document.getElementById('auth-submit-btn');
@@ -73,7 +68,6 @@ const locStatus = document.getElementById('loc-status');
 const notifDot = document.getElementById('notif-dot');
 const notifStatus = document.getElementById('notif-status');
 
-let authMode = 'login';
 let authToken = localStorage.getItem(TOKEN_KEY) || '';
 let currentUser = null;
 let pendingOtpPhone = '';
@@ -243,11 +237,7 @@ function localApi(path, options = {}) {
 function setAuthLoading(isLoading) {
     authSubmitBtn.disabled = isLoading;
     authSpinner.classList.toggle('hidden', !isLoading);
-    if (isLoading) {
-        authBtnLabel.textContent = authMode === 'signup' ? 'Creating account...' : 'Logging in...';
-    } else {
-        authBtnLabel.textContent = authMode === 'signup' ? 'Sign Up' : 'Log In';
-    }
+    authBtnLabel.textContent = isLoading ? 'Logging in...' : 'Log In';
 }
 
 function showAuthView() {
@@ -345,60 +335,18 @@ adminToggleBtn.addEventListener('click', () => {
     if (willOpen) loadAdminOverview();
 });
 
-authTabs.forEach((tab) => {
-    tab.addEventListener('click', () => {
-        if (authMode === tab.dataset.mode) return;
-        authMode = tab.dataset.mode;
-        authTabs.forEach((t) => t.classList.remove('active'));
-        tab.classList.add('active');
-
-        const isSignup = authMode === 'signup';
-        authTabsContainer.classList.toggle('signup', isSignup);
-
-        authForm.classList.remove('switching');
-        void authForm.offsetWidth;
-        authForm.classList.add('switching');
-
-        authIdentifier.classList.toggle('hidden', isSignup);
-        authIdentifier.required = !isSignup;
-
-        authUsername.classList.toggle('hidden', !isSignup);
-        authUsername.required = isSignup;
-
-        authEmail.classList.toggle('hidden', !isSignup);
-        authEmail.required = isSignup;
-
-        authPhone.classList.toggle('hidden', !isSignup);
-        authPhone.required = isSignup;
-
-        authPassword.autocomplete = isSignup ? 'new-password' : 'current-password';
-        authBtnLabel.textContent = isSignup ? 'Sign Up' : 'Log In';
-        authError.classList.add('hidden');
-    });
-});
-
 authForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     authError.classList.add('hidden');
     setAuthLoading(true);
 
     try {
-        const endpoint = authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login';
-        const payload = authMode === 'signup'
-            ? {
-                username: authUsername.value.trim(),
-                email: authEmail.value.trim(),
-                phone: authPhone.value.trim(),
-                password: authPassword.value
-            }
-            : {
+        const data = await api('/api/auth/login', {
+            method: 'POST',
+            body: JSON.stringify({
                 identifier: authIdentifier.value.trim(),
                 password: authPassword.value
-            };
-
-        const data = await api(endpoint, {
-            method: 'POST',
-            body: JSON.stringify(payload)
+            })
         });
 
         if (data.requiresOtp) {

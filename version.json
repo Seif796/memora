@@ -1,4 +1,4 @@
 {
-  "version": "1.0.0",
-  "notes": "Initial Memora system with Admin Control Panel and One-Click Auto-Update."
+  "version": "1.1.0",
+  "notes": "Removed public Sign Up. Only existing accounts can Log In."
 }

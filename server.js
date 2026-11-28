@@ -234,67 +234,9 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, getWhatsAppStatus());
     }
 
-    // Sign Up (username, email, phone, password)
+    // Public Sign Up disabled (v1.1.0)
     if (req.method === 'POST' && pathname === '/api/auth/signup') {
-        try {
-            const body = await readBody(req);
-            const username = String(body.username || '').trim();
-            const email = String(body.email || '').trim().toLowerCase();
-            const phone = normalizePhone(body.phone || '');
-            const password = String(body.password || '');
-
-            if (!username || !email || phone.length < 10 || password.length < 4) {
-                return sendJson(res, 400, {
-                    error: 'Please enter a valid username, email, phone number, and password (min 4 characters)'
-                });
-            }
-
-            const data = db.readDb();
-            if (data.users.some((u) => u.email === email)) {
-                return sendJson(res, 409, { error: 'This email is already registered' });
-            }
-            if (data.users.some((u) => u.username && u.username.toLowerCase() === username.toLowerCase())) {
-                return sendJson(res, 409, { error: 'This username is already taken' });
-            }
-
-            const newUser = {
-                id: Date.now(),
-                username,
-                email,
-                phone,
-                role: data.users.length === 0 ? 'admin' : 'user',
-                passwordHash: hashPassword(password),
-                createdAt: new Date().toISOString()
-            };
-
-            data.users.push(newUser);
-
-            sendTelegramMessage(
-                `New Memora Sign Up\nUsername: ${username}\nEmail: ${email}\nPhone: ${phone}`
-            ).catch(() => {});
-
-            if (REQUIRE_OTP) {
-                const code = String(crypto.randomInt(100000, 999999));
-                data.otps = data.otps.filter((o) => o.phone !== phone);
-                data.otps.push({ phone, userId: newUser.id, code, expiresAt: Date.now() + 5 * 60 * 1000 });
-                db.writeDb(data);
-
-                await sendWhatsAppMessage(
-                    phone,
-                    `Your Memora verification code is: ${code}\nValid for 5 minutes.`
-                ).catch(() => {});
-
-                return sendJson(res, 201, { requiresOtp: true, phone });
-            }
-
-            const token = crypto.randomBytes(24).toString('hex');
-            data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
-            db.writeDb(data);
-
-            return sendJson(res, 201, { token, user: publicUser(newUser) });
-        } catch (err) {
-            return sendJson(res, 400, { error: err.message });
-        }
+        return sendJson(res, 403, { error: 'Sign up is currently disabled' });
     }
 
     // Log In (email or username + password)
