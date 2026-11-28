@@ -82,7 +82,7 @@ async function handleBotCommands() {
 
             if (cmd === '/start') {
                 await sendTelegramMessage(
-                    'Memora Bot connected! Commands:\n/stats - Show users & tasks count\n/tasks - List latest tasks',
+                    'Memora Bot is ready!\nSite: https://seif796.github.io/memora/\n\nCommands:\n/stats - Users & tasks count\n/tasks - Latest tasks',
                     chatId
                 );
             } else if (cmd === '/stats') {

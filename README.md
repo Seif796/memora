@@ -1,23 +1,22 @@
 # Memora
 
-Location-aware task manager with fast native Termux WhatsApp integration (Baileys, no Chromium needed) and Cloudflare Tunnel support.
+Live Site: https://seif796.github.io/memora/
 
-## Fast Termux Setup
+Location-aware task manager with WhatsApp OTP verification, Telegram notifications, and proximity alerts.
+
+## Local / Termux Server
 
 1. Install Node.js and Cloudflare Tunnel in Termux:
    ```bash
    pkg update && pkg upgrade -y
    pkg install -y nodejs cloudflared
    ```
-2. Inside `~/memora`, install dependencies and start the server:
+2. Install packages and run:
    ```bash
-   cd ~/memora
    npm install
-   termux-wake-lock
    node server.js
    ```
-   The 8-character `WHATSAPP PAIRING CODE` will appear in your terminal in a few seconds. Enter it in **WhatsApp -> Linked Devices -> Link a Device -> Link with phone number**.
-3. In a second Termux tab, expose the site with a public HTTPS URL:
+3. Optional tunnel:
    ```bash
    cloudflared tunnel --url http://localhost:3000
    ```

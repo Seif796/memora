@@ -8,4 +8,5 @@ Completed updates:
 - Switched WhatsApp integration (`whatsapp.js`, `package.json`) to lightweight `@whiskeysockets/baileys` so it runs natively and fast on Termux without Chromium or `proot-distro`, printing the WhatsApp pairing code directly in the terminal.
 - Moved sensitive configuration, database (`memora-db.json`), and WhatsApp session files into the git-ignored `Secert/` folder (`server.js`, `db.js`, `whatsapp.js`).
 - Added a Telegram bot (`telegram.js`) that notifies on new signups and tasks and responds to `/start`, `/stats`, and `/tasks` commands.
+- Set `https://seif796.github.io/memora/` as the primary live site URL across `README.md`, `index.html`, and the Telegram bot.
 - Converted all UI text, placeholders, messages, and code comments to English.
