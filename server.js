@@ -10,6 +10,10 @@ const {
     getWhatsAppStatus,
     normalizePhone
 } = require('./whatsapp');
+const {
+    initTelegramBot,
+    sendTelegramMessage
+} = require('./telegram');
 
 // Load Secert/.env (or root .env) if present
 function loadEnv() {
@@ -177,6 +181,10 @@ const server = http.createServer(async (req, res) => {
                 console.log(`[OTP] WhatsApp not linked yet. Verification code for ${phone}: ${code}`);
             }
 
+            sendTelegramMessage(
+                `New Memora Sign Up\nUsername: ${username}\nEmail: ${email}\nPhone: ${phone}`
+            ).catch(() => {});
+
             return sendJson(res, 201, { requiresOtp: true, phone });
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
@@ -309,6 +317,12 @@ const server = http.createServer(async (req, res) => {
 
                 data.tasks.unshift(newTask);
                 db.writeDb(data);
+
+                const placeLabel = newTask.placeName ? `\nPlace: ${newTask.placeName}` : '';
+                sendTelegramMessage(
+                    `New Task Added\nUser: ${user.username}\nTask: ${newTask.title}${placeLabel}`
+                ).catch(() => {});
+
                 return sendJson(res, 201, { task: newTask });
             } catch (err) {
                 return sendJson(res, 400, { error: err.message });
@@ -363,6 +377,7 @@ server.listen(PORT, () => {
     getLocalIPs().forEach((ip) => {
         console.log(`Network access: http://${ip}:${PORT}`);
     });
+    initTelegramBot();
     if (process.env.ENABLE_WHATSAPP === 'true') {
         initWhatsApp();
     }
