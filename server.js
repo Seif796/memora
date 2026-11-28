@@ -4,17 +4,17 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
-const db = require('./db');
+const db = require(path.join(__dirname, 'db.js'));
 const {
     initWhatsApp,
     sendWhatsAppMessage,
     getWhatsAppStatus,
     normalizePhone
-} = require('./whatsapp');
+} = require(path.join(__dirname, 'whatsapp.js'));
 const {
     initTelegramBot,
     sendTelegramMessage
-} = require('./telegram');
+} = require(path.join(__dirname, 'telegram.js'));
 
 // Load Secert/.env (or root .env) if present
 function loadEnv() {
@@ -455,7 +455,7 @@ function getLocalIPs() {
     return ips;
 }
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
     const { version } = getLocalVersion();
     console.log(`Memora v${version} running at http://localhost:${PORT}`);
     getLocalIPs().forEach((ip) => {

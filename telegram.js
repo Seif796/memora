@@ -1,4 +1,5 @@
-const db = require('./db');
+const path = require('node:path');
+const db = require(path.join(__dirname, 'db.js'));
 
 let cachedChatId = process.env.TELEGRAM_CHAT_ID || '';
 let lastUpdateOffset = 0;
