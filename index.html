@@ -8,7 +8,7 @@
     <link rel="icon" type="image/png" href="favicon.png">
     <link rel="apple-touch-icon" href="favicon.png">
     <link rel="manifest" href="manifest.json">
-    <link rel="stylesheet" href="index.css?v=4">
+    <link rel="stylesheet" href="index.css?v=5">
 </head>
 <body>
     <main class="app">
@@ -188,10 +188,59 @@
 
             <section id="admin-panel" class="admin-panel card-surface hidden">
                 <div class="admin-header">
-                    <h2>System Control Panel</h2>
-                    <span id="system-version-badge" class="tag">v1.0.0</span>
+                    <h2>Admin Control Center (12 Tools)</h2>
+                    <span id="system-version-badge" class="tag">v1.4.0</span>
                 </div>
                 <div class="admin-stats" id="admin-stats"></div>
+
+                <div class="tools-grid">
+                    <div class="tool-box">
+                        <h3>1. Server & Failover URLs</h3>
+                        <input id="tool-primary-url" type="url" placeholder="Client Primary Server URL (optional)">
+                        <input id="tool-backup-url" type="url" placeholder="Backup Server URL (BACKUP_URL)">
+                        <input id="tool-port" type="number" placeholder="Server Port (e.g. 3000)">
+                        <button type="button" id="tool-save-servers" class="btn-primary">Save & Switch Server</button>
+                    </div>
+
+                    <div class="tool-box">
+                        <h3>2. Auth & Bot Toggles</h3>
+                        <label class="toggle-row"><input type="checkbox" id="tool-allow-signup"> Allow Public Sign Up</label>
+                        <label class="toggle-row"><input type="checkbox" id="tool-require-otp"> Require WhatsApp OTP</label>
+                        <label class="toggle-row"><input type="checkbox" id="tool-enable-wa"> Enable WhatsApp Bot</label>
+                        <input id="tool-wa-phone" type="text" placeholder="WhatsApp Bot Phone (2011...)">
+                        <button type="button" id="tool-save-toggles" class="btn-secondary">Save Auth & Bot Settings</button>
+                    </div>
+
+                    <div class="tool-box">
+                        <h3>3. Telegram Bot Control</h3>
+                        <input id="tool-tg-token" type="password" placeholder="New Telegram Bot Token (optional)">
+                        <input id="tool-tg-msg" type="text" placeholder="Test message to Telegram...">
+                        <div class="tool-actions">
+                            <button type="button" id="tool-save-tg" class="btn-secondary">Save Token</button>
+                            <button type="button" id="tool-send-tg" class="btn-primary">Send Telegram Alert</button>
+                        </div>
+                    </div>
+
+                    <div class="tool-box">
+                        <h3>4. Create User / Admin</h3>
+                        <input id="tool-new-username" type="text" placeholder="Username">
+                        <input id="tool-new-email" type="email" placeholder="Email">
+                        <input id="tool-new-pass" type="password" placeholder="Password">
+                        <select id="tool-new-role">
+                            <option value="user">Role: User</option>
+                            <option value="admin">Role: Admin</option>
+                        </select>
+                        <button type="button" id="tool-add-user" class="btn-primary">+ Create Account</button>
+                    </div>
+                </div>
+
+                <div class="tool-actions">
+                    <button type="button" id="tool-sync-now" class="btn-secondary">Sync DB to Backup</button>
+                    <button type="button" id="tool-export-db" class="btn-secondary">Export DB Backup</button>
+                    <button type="button" id="tool-check-update" class="btn-secondary">Check Updates</button>
+                    <button type="button" id="tool-restart-srv" class="btn-secondary">Restart Server</button>
+                </div>
+
                 <div class="admin-users" id="admin-users"></div>
             </section>
 
@@ -199,6 +248,6 @@
         </div>
     </main>
 
-    <script src="app.js?v=4"></script>
+    <script src="app.js?v=5"></script>
 </body>
 </html>

@@ -320,6 +320,15 @@ async function loadAdminOverview() {
         const data = await api('/api/admin/overview');
         systemVersionBadge.textContent = `v${data.version.version}`;
         adminStats.textContent = `Users: ${data.users.length} | Tasks: ${data.tasks.length} | WhatsApp: ${data.whatsapp.status} | Telegram: ${data.telegramEnabled ? 'active' : 'off'}`;
+
+        document.getElementById('tool-primary-url').value = localStorage.getItem(API_URL_KEY) || '';
+        document.getElementById('tool-backup-url').value = data.settings.BACKUP_URL || '';
+        document.getElementById('tool-port').value = data.settings.PORT || 3000;
+        document.getElementById('tool-allow-signup').checked = Boolean(data.settings.ALLOW_SIGNUP);
+        document.getElementById('tool-require-otp').checked = Boolean(data.settings.REQUIRE_OTP);
+        document.getElementById('tool-enable-wa').checked = Boolean(data.settings.ENABLE_WHATSAPP);
+        document.getElementById('tool-wa-phone').value = data.settings.WHATSAPP_BOT_PHONE || '';
+
         adminUsers.innerHTML = '';
 
         data.users.forEach((u) => {
@@ -328,9 +337,24 @@ async function loadAdminOverview() {
 
             const info = document.createElement('span');
             info.textContent = `${u.username} (${u.email}) [${u.role}]`;
-
             row.append(info);
+
+            const btns = document.createElement('div');
+            btns.className = 'tool-actions';
+
             if (u.id !== currentUser.id) {
+                const roleBtn = document.createElement('button');
+                roleBtn.type = 'button';
+                roleBtn.className = 'btn-secondary';
+                roleBtn.textContent = u.role === 'admin' ? 'Set User' : 'Make Admin';
+                roleBtn.addEventListener('click', async () => {
+                    await api(`/api/admin/users/${u.id}`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ role: u.role === 'admin' ? 'user' : 'admin' })
+                    });
+                    loadAdminOverview();
+                });
+
                 const del = document.createElement('button');
                 del.type = 'button';
                 del.className = 'btn-secondary';
@@ -339,14 +363,100 @@ async function loadAdminOverview() {
                     await api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
                     loadAdminOverview();
                 });
-                row.append(del);
+                btns.append(roleBtn, del);
             }
+            row.append(btns);
             adminUsers.append(row);
         });
     } catch (err) {
         showBanner(err.message);
     }
 }
+
+document.getElementById('tool-save-servers').addEventListener('click', async () => {
+    const primary = document.getElementById('tool-primary-url').value.trim().replace(/\/+$/, '');
+    const backup = document.getElementById('tool-backup-url').value.trim().replace(/\/+$/, '');
+    const port = Number(document.getElementById('tool-port').value) || 3000;
+
+    if (primary) localStorage.setItem(API_URL_KEY, primary);
+    else localStorage.removeItem(API_URL_KEY);
+
+    if (backup) localStorage.setItem(BACKUP_URL_KEY, backup);
+    else localStorage.removeItem(BACKUP_URL_KEY);
+
+    await api('/api/admin/settings', {
+        method: 'POST',
+        body: JSON.stringify({ BACKUP_URL: backup, PORT: port })
+    });
+    showBanner('Server URLs & Port updated!');
+});
+
+document.getElementById('tool-save-toggles').addEventListener('click', async () => {
+    await api('/api/admin/settings', {
+        method: 'POST',
+        body: JSON.stringify({
+            ALLOW_SIGNUP: document.getElementById('tool-allow-signup').checked,
+            REQUIRE_OTP: document.getElementById('tool-require-otp').checked,
+            ENABLE_WHATSAPP: document.getElementById('tool-enable-wa').checked,
+            WHATSAPP_BOT_PHONE: document.getElementById('tool-wa-phone').value.trim()
+        })
+    });
+    showBanner('Auth & WhatsApp settings saved!');
+});
+
+document.getElementById('tool-save-tg').addEventListener('click', async () => {
+    const token = document.getElementById('tool-tg-token').value.trim();
+    if (!token) return showBanner('Enter a Telegram bot token first');
+    await api('/api/admin/settings', { method: 'POST', body: JSON.stringify({ TELEGRAM_BOT_TOKEN: token }) });
+    document.getElementById('tool-tg-token').value = '';
+    showBanner('Telegram token updated!');
+    loadAdminOverview();
+});
+
+document.getElementById('tool-send-tg').addEventListener('click', async () => {
+    const msg = document.getElementById('tool-tg-msg').value.trim() || 'Test from Memora Control Center';
+    const res = await api('/api/admin/telegram-test', { method: 'POST', body: JSON.stringify({ message: msg }) });
+    showBanner(res.message);
+});
+
+document.getElementById('tool-add-user').addEventListener('click', async () => {
+    const username = document.getElementById('tool-new-username').value.trim();
+    const email = document.getElementById('tool-new-email').value.trim();
+    const password = document.getElementById('tool-new-pass').value;
+    const role = document.getElementById('tool-new-role').value;
+    try {
+        await api('/api/admin/users', { method: 'POST', body: JSON.stringify({ username, email, password, role }) });
+        document.getElementById('tool-new-username').value = '';
+        document.getElementById('tool-new-email').value = '';
+        document.getElementById('tool-new-pass').value = '';
+        showBanner('User created!');
+        loadAdminOverview();
+    } catch (err) {
+        showBanner(err.message);
+    }
+});
+
+document.getElementById('tool-sync-now').addEventListener('click', async () => {
+    const res = await api('/api/admin/sync-now', { method: 'POST' });
+    showBanner(`DB synced to backup (${res.backupUrl})`);
+});
+
+document.getElementById('tool-export-db').addEventListener('click', async () => {
+    const dbData = await api('/api/admin/export-db');
+    const blob = new Blob([JSON.stringify(dbData, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `memora-backup-${Date.now()}.json`;
+    a.click();
+});
+
+document.getElementById('tool-check-update').addEventListener('click', () => checkForUpdates());
+
+document.getElementById('tool-restart-srv').addEventListener('click', async () => {
+    await api('/api/admin/restart', { method: 'POST' });
+    showBanner('Restarting server...');
+    setTimeout(() => window.location.reload(), 2000);
+});
 
 adminToggleBtn.addEventListener('click', () => {
     const willOpen = adminPanel.classList.contains('hidden');

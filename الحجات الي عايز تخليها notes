@@ -18,6 +18,7 @@ Completed updates:
 - Released v1.1.0 update: removed public Sign Up (`index.html`, `app.js`, `server.js`, `version.json`).
 - Added dual-server failover and live database sync (`/api/health`, `/api/sync`, `BACKUP_URL`, and `?server=&backup=` in `app.js`) so traffic automatically switches to the backup server if the primary server goes down.
 - Released v1.3.0 update: persistent login session in `Memora.exe` and added the "الابديت نجح" status notice when signed in.
+- Released v1.4.0 update: added 12-Tool Admin Control Center (switch primary/backup server URLs, edit port, toggle Sign Up / OTP / WhatsApp, manage Telegram bot, create/promote/remove users, sync/export DB, check updates, restart server).
 - Added sliding tab pill and smooth form transition animations when switching between Log In and Sign Up (`index.css`, `app.js`).
 - Added cache-busting query strings (`?v=2`) in `index.html` and `will-change: transform` in `index.css` so Chrome loads the latest animations immediately.
 - Removed the demo OTP code from the website UI so verification codes are sent strictly via WhatsApp, and enabled CORS in `server.js` so GitHub Pages can connect directly to the Termux server via `?server=<tunnel-url>`.
@@ -27,3 +28,4 @@ Completed updates:
 - Released v1.1.0 update: removed public Sign Up (`index.html`, `app.js`, `server.js`, `version.json`).
 - Added dual-server failover and live database sync (`/api/health`, `/api/sync`, `BACKUP_URL`, and `?server=&backup=` in `app.js`) so traffic automatically switches to the backup server if the primary server goes down.
 - Released v1.3.0 update: persistent login session in `Memora.exe` and added the "الابديت نجح" status notice when signed in.
+- Released v1.4.0 update: added 12-Tool Admin Control Center (switch primary/backup server URLs, edit port, toggle Sign Up / OTP / WhatsApp, manage Telegram bot, create/promote/remove users, sync/export DB, check updates, restart server).

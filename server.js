@@ -37,23 +37,53 @@ function loadEnv() {
     }
 }
 
+function updateEnv(updates) {
+    const secretDir = path.join(__dirname, 'Secert');
+    fs.mkdirSync(secretDir, { recursive: true });
+    const envPath = path.join(secretDir, '.env');
+    const existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').split(/\r?\n/) : [];
+    const map = new Map();
+
+    for (const line of existing) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const idx = trimmed.indexOf('=');
+        if (idx !== -1) {
+            map.set(trimmed.slice(0, idx).trim(), trimmed.slice(idx + 1).trim());
+        }
+    }
+
+    for (const [k, v] of Object.entries(updates)) {
+        if (v === undefined || v === null) continue;
+        const strVal = String(v).trim();
+        map.set(k, strVal);
+        process.env[k] = strVal;
+    }
+
+    const out = Array.from(map.entries()).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
+    fs.writeFileSync(envPath, out, 'utf8');
+}
+
 loadEnv();
 
 const PORT = Number(process.env.PORT) || 3000;
-const REQUIRE_OTP = process.env.REQUIRE_OTP === 'true';
-const BACKUP_URL = (process.env.BACKUP_URL || '').replace(/\/+$/, '');
 const SYNC_KEY = process.env.SYNC_KEY || 'memora-sync';
 const REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/Seif796/memora/main/version.json';
 const REMOTE_TARBALL_URL = 'https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz';
 
+function getBackupUrl() {
+    return (process.env.BACKUP_URL || '').replace(/\/+$/, '');
+}
+
 function saveAndSync(data) {
     db.writeDb(data);
-    if (BACKUP_URL) {
-        fetch(`${BACKUP_URL}/api/sync`, {
+    const backupUrl = getBackupUrl();
+    if (backupUrl) {
+        fetch(`${backupUrl}/api/sync`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'x-sync-key': SYNC_KEY
+                'x-sync-key': process.env.SYNC_KEY || SYNC_KEY
             },
             body: JSON.stringify({ db: data })
         }).catch(() => {});
@@ -270,9 +300,48 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, getWhatsAppStatus());
     }
 
-    // Public Sign Up disabled (v1.1.0)
+    // Sign Up (controlled by ALLOW_SIGNUP in Secert/.env)
     if (req.method === 'POST' && pathname === '/api/auth/signup') {
-        return sendJson(res, 403, { error: 'Sign up is currently disabled' });
+        if (process.env.ALLOW_SIGNUP !== 'true') {
+            return sendJson(res, 403, { error: 'Public sign up is disabled by Admin' });
+        }
+        try {
+            const body = await readBody(req);
+            const username = String(body.username || '').trim();
+            const email = String(body.email || '').trim().toLowerCase();
+            const phone = normalizePhone(body.phone || '');
+            const password = String(body.password || '');
+
+            if (!username || !email || password.length < 4) {
+                return sendJson(res, 400, { error: 'Valid username, email, and password (min 4 chars) required' });
+            }
+
+            const data = db.readDb();
+            if (data.users.some((u) => u.email === email)) {
+                return sendJson(res, 409, { error: 'This email is already registered' });
+            }
+            if (data.users.some((u) => u.username && u.username.toLowerCase() === username.toLowerCase())) {
+                return sendJson(res, 409, { error: 'This username is already taken' });
+            }
+
+            const newUser = {
+                id: Date.now(),
+                username,
+                email,
+                phone,
+                role: 'user',
+                passwordHash: hashPassword(password),
+                createdAt: new Date().toISOString()
+            };
+            data.users.push(newUser);
+            const token = crypto.randomBytes(24).toString('hex');
+            data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
+            saveAndSync(data);
+
+            return sendJson(res, 201, { token, user: publicUser(newUser) });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
     }
 
     // Log In (email or username + password)
@@ -297,7 +366,7 @@ const server = http.createServer(async (req, res) => {
                 return sendJson(res, 401, { error: 'Invalid email/username or password' });
             }
 
-            if (REQUIRE_OTP && user.phone) {
+            if (process.env.REQUIRE_OTP === 'true' && user.phone) {
                 const code = String(crypto.randomInt(100000, 999999));
                 data.otps = data.otps.filter((o) => o.phone !== user.phone);
                 data.otps.push({ phone: user.phone, userId: user.id, code, expiresAt: Date.now() + 5 * 60 * 1000 });
@@ -383,11 +452,88 @@ const server = http.createServer(async (req, res) => {
                 tasks: data.tasks,
                 whatsapp: getWhatsAppStatus(),
                 telegramEnabled: Boolean(process.env.TELEGRAM_BOT_TOKEN),
-                version: getLocalVersion()
+                version: getLocalVersion(),
+                settings: {
+                    PORT: Number(process.env.PORT) || 3000,
+                    BACKUP_URL: getBackupUrl(),
+                    ALLOW_SIGNUP: process.env.ALLOW_SIGNUP === 'true',
+                    REQUIRE_OTP: process.env.REQUIRE_OTP === 'true',
+                    ENABLE_WHATSAPP: process.env.ENABLE_WHATSAPP === 'true',
+                    WHATSAPP_BOT_PHONE: process.env.WHATSAPP_BOT_PHONE || '',
+                    TELEGRAM_BOT_TOKEN_SET: Boolean(process.env.TELEGRAM_BOT_TOKEN)
+                }
             });
         }
 
+        if (req.method === 'POST' && pathname === '/api/admin/settings') {
+            try {
+                const body = await readBody(req);
+                const allowed = {};
+                if (body.PORT !== undefined) allowed.PORT = Number(body.PORT) || 3000;
+                if (body.BACKUP_URL !== undefined) allowed.BACKUP_URL = String(body.BACKUP_URL).trim().replace(/\/+$/, '');
+                if (body.ALLOW_SIGNUP !== undefined) allowed.ALLOW_SIGNUP = Boolean(body.ALLOW_SIGNUP);
+                if (body.REQUIRE_OTP !== undefined) allowed.REQUIRE_OTP = Boolean(body.REQUIRE_OTP);
+                if (body.ENABLE_WHATSAPP !== undefined) allowed.ENABLE_WHATSAPP = Boolean(body.ENABLE_WHATSAPP);
+                if (body.WHATSAPP_BOT_PHONE !== undefined) allowed.WHATSAPP_BOT_PHONE = normalizePhone(body.WHATSAPP_BOT_PHONE);
+                if (body.TELEGRAM_BOT_TOKEN) allowed.TELEGRAM_BOT_TOKEN = String(body.TELEGRAM_BOT_TOKEN).trim();
+
+                updateEnv(allowed);
+                return sendJson(res, 200, { ok: true, message: 'Settings saved to Secert/.env' });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/users') {
+            try {
+                const body = await readBody(req);
+                const username = String(body.username || '').trim();
+                const email = String(body.email || '').trim().toLowerCase();
+                const phone = normalizePhone(body.phone || '');
+                const password = String(body.password || '');
+                const role = body.role === 'admin' ? 'admin' : 'user';
+
+                if (!username || !email || password.length < 4) {
+                    return sendJson(res, 400, { error: 'Username, email, and password (min 4 chars) required' });
+                }
+
+                const data = db.readDb();
+                if (data.users.some((u) => u.email === email)) {
+                    return sendJson(res, 409, { error: 'Email already exists' });
+                }
+
+                const created = {
+                    id: Date.now(),
+                    username,
+                    email,
+                    phone,
+                    role,
+                    passwordHash: hashPassword(password),
+                    createdAt: new Date().toISOString()
+                };
+                data.users.push(created);
+                saveAndSync(data);
+                return sendJson(res, 201, { user: publicUser(created) });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
+        }
+
         const userMatch = pathname.match(/^\/api\/admin\/users\/(\d+)$/);
+        if (userMatch && req.method === 'PATCH') {
+            const targetId = Number(userMatch[1]);
+            const body = await readBody(req);
+            const data = db.readDb();
+            const target = data.users.find((u) => u.id === targetId);
+            if (!target) return sendJson(res, 404, { error: 'User not found' });
+            if (body.role === 'admin' || body.role === 'user') target.role = body.role;
+            if (body.password && String(body.password).length >= 4) {
+                target.passwordHash = hashPassword(String(body.password));
+            }
+            saveAndSync(data);
+            return sendJson(res, 200, { user: publicUser(target) });
+        }
+
         if (userMatch && req.method === 'DELETE') {
             const targetId = Number(userMatch[1]);
             if (targetId === user.id) {
@@ -397,8 +543,40 @@ const server = http.createServer(async (req, res) => {
             data.users = data.users.filter((u) => u.id !== targetId);
             data.sessions = data.sessions.filter((s) => s.userId !== targetId);
             data.tasks = data.tasks.filter((t) => t.userId !== targetId);
-            db.writeDb(data);
+            saveAndSync(data);
             return sendJson(res, 200, { ok: true });
+        }
+
+        const adminTaskMatch = pathname.match(/^\/api\/admin\/tasks\/(\d+)$/);
+        if (adminTaskMatch && req.method === 'DELETE') {
+            const taskId = Number(adminTaskMatch[1]);
+            const data = db.readDb();
+            data.tasks = data.tasks.filter((t) => t.id !== taskId);
+            saveAndSync(data);
+            return sendJson(res, 200, { ok: true });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/telegram-test') {
+            const body = await readBody(req);
+            const msg = String(body.message || 'Test alert from Memora Control Center').trim();
+            const sent = await sendTelegramMessage(msg);
+            return sendJson(res, 200, { ok: sent, message: sent ? 'Sent to Telegram!' : 'Set token and /start bot first' });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/sync-now') {
+            const data = db.readDb();
+            saveAndSync(data);
+            return sendJson(res, 200, { ok: true, backupUrl: getBackupUrl() || 'Not configured' });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/admin/export-db') {
+            return sendJson(res, 200, db.readDb());
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/restart') {
+            sendJson(res, 200, { ok: true, message: 'Server restarting...' });
+            setTimeout(() => process.exit(42), 400);
+            return;
         }
     }
 

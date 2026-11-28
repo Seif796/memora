@@ -1,4 +1,4 @@
 {
-  "version": "1.3.0",
-  "notes": "Keep users signed in automatically + added Update Success notice."
+  "version": "1.4.0",
+  "notes": "Added 12-Tool Admin Control Center to edit server settings, switch servers, manage users/tasks, Telegram, WhatsApp, and backups."
 }
