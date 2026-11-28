@@ -1,7 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DB_PATH = path.join(__dirname, 'memora-db.json');
+const SECRET_DIR = path.join(__dirname, 'Secert');
+const DB_PATH = path.join(SECRET_DIR, 'memora-db.json');
 
 function readDb() {
     if (!fs.existsSync(DB_PATH)) {
@@ -21,6 +22,7 @@ function readDb() {
 }
 
 function writeDb(data) {
+    fs.mkdirSync(SECRET_DIR, { recursive: true });
     fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2), 'utf8');
 }
 

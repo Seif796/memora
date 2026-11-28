@@ -11,9 +11,11 @@ const {
     normalizePhone
 } = require('./whatsapp');
 
-// Load .env if present
+// Load Secert/.env (or root .env) if present
 function loadEnv() {
-    const envPath = path.join(__dirname, '.env');
+    const secretEnv = path.join(__dirname, 'Secert', '.env');
+    const rootEnv = path.join(__dirname, '.env');
+    const envPath = fs.existsSync(secretEnv) ? secretEnv : rootEnv;
     if (!fs.existsSync(envPath)) return;
 
     const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);

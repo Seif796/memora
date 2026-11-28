@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 const path = require('node:path');
 
 const state = {
@@ -35,7 +36,8 @@ async function initWhatsApp() {
     const { useMultiFileAuthState, DisconnectReason } = baileys;
 
     const botPhone = normalizePhone(process.env.WHATSAPP_BOT_PHONE || '');
-    const authDir = path.join(__dirname, 'auth_info_baileys');
+    const authDir = path.join(__dirname, 'Secert', 'auth_info_baileys');
+    fs.mkdirSync(authDir, { recursive: true });
 
     const { state: authState, saveCreds } = await useMultiFileAuthState(authDir);
 

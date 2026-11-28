@@ -6,4 +6,5 @@ Completed updates:
 - Added browser Geolocation and Notification permission requests, a "Use My Current Location" button, radius input, live distance calculation, and automatic alerts when approaching a task's target location.
 - Updated Sign Up to require `username`, `email`, `phone`, and `password`, and updated Log In to accept `email/username` + `password` with a loading spinner before entering the app (`server.js`, `app.js`, `index.html`, `index.css`).
 - Switched WhatsApp integration (`whatsapp.js`, `package.json`) to lightweight `@whiskeysockets/baileys` so it runs natively and fast on Termux without Chromium or `proot-distro`, printing the WhatsApp pairing code directly in the terminal.
+- Moved sensitive configuration, database (`memora-db.json`), and WhatsApp session files into the git-ignored `Secert/` folder (`server.js`, `db.js`, `whatsapp.js`).
 - Converted all UI text, placeholders, messages, and code comments to English.
