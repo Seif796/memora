@@ -157,6 +157,7 @@ h1 {
 }
 
 .auth-tabs {
+    position: relative;
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
@@ -165,18 +166,53 @@ h1 {
     border-radius: 12px;
 }
 
+.auth-tabs::before {
+    content: '';
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    width: calc(50% - 7px);
+    height: calc(100% - 10px);
+    background: rgba(79, 195, 247, 0.16);
+    border: 1px solid rgba(79, 195, 247, 0.28);
+    border-radius: 9px;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+}
+
+.auth-tabs.signup::before {
+    transform: translateX(calc(100% + 4px));
+}
+
 .auth-tab {
+    position: relative;
+    z-index: 1;
     background: transparent;
     color: var(--muted);
     padding: 10px;
     border-radius: 9px;
     font-weight: 600;
     font-size: 0.95rem;
+    transition: color 0.25s ease;
 }
 
 .auth-tab.active {
-    background: rgba(79, 195, 247, 0.16);
     color: var(--accent);
+}
+
+@keyframes authSlide {
+    from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.99);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+.auth-form.switching {
+    animation: authSlide 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .auth-form {

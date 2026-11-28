@@ -8,6 +8,7 @@ const userBar = document.getElementById('user-bar');
 const userGreeting = document.getElementById('user-greeting');
 const signoutBtn = document.getElementById('signout-btn');
 
+const authTabsContainer = document.querySelector('.auth-tabs');
 const authTabs = document.querySelectorAll('.auth-tab');
 const authForm = document.getElementById('auth-form');
 const authIdentifier = document.getElementById('auth-identifier');
@@ -251,11 +252,18 @@ function showAppView(user) {
 
 authTabs.forEach((tab) => {
     tab.addEventListener('click', () => {
+        if (authMode === tab.dataset.mode) return;
         authMode = tab.dataset.mode;
         authTabs.forEach((t) => t.classList.remove('active'));
         tab.classList.add('active');
 
         const isSignup = authMode === 'signup';
+        authTabsContainer.classList.toggle('signup', isSignup);
+
+        authForm.classList.remove('switching');
+        void authForm.offsetWidth;
+        authForm.classList.add('switching');
+
         authIdentifier.classList.toggle('hidden', isSignup);
         authIdentifier.required = !isSignup;
 
