@@ -1,3 +1,21 @@
 @echo off
 cd /d "%~dp0"
-start "" "%~dp0Memora.exe"
+title Memora Setup & Launcher
+
+if exist "%~dp0Memora.exe" (
+    start "" "%~dp0Memora.exe"
+    exit /b 0
+)
+
+:loop
+if exist "%~dp0node.exe" (
+    "%~dp0node.exe" server.js
+) else (
+    node server.js
+)
+if errorlevel 42 (
+    echo Restarting Memora after update...
+    timeout /t 1 /nobreak >nul
+    goto loop
+)
+pause
