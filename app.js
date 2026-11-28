@@ -1,4 +1,17 @@
 const TOKEN_KEY = 'memora_auth_token';
+const API_URL_KEY = 'memora_api_url';
+
+// Support optional ?server=https://...trycloudflare.com when hosted on GitHub Pages
+const urlParams = new URLSearchParams(window.location.search);
+if (urlParams.has('server')) {
+    const customUrl = urlParams.get('server').trim().replace(/\/+$/, '');
+    if (customUrl) {
+        localStorage.setItem(API_URL_KEY, customUrl);
+    } else {
+        localStorage.removeItem(API_URL_KEY);
+    }
+}
+const API_BASE = localStorage.getItem(API_URL_KEY) || '';
 
 // Auth elements
 const authView = document.getElementById('auth-view');
@@ -67,7 +80,7 @@ async function api(path, options = {}) {
     const isFileProtocol = window.location.protocol === 'file:';
     if (!isFileProtocol) {
         try {
-            const res = await fetch(path, { ...options, headers });
+            const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
             const contentType = res.headers.get('content-type') || '';
             if (contentType.includes('application/json')) {
                 const data = await res.json();
@@ -118,7 +131,7 @@ function localApi(path, options = {}) {
         const otps = JSON.parse(localStorage.getItem('memora_local_otps') || '{}');
         otps[phone] = { userId: user.id, code };
         localStorage.setItem('memora_local_otps', JSON.stringify(otps));
-        return { requiresOtp: true, phone, demoCode: code };
+        return { requiresOtp: true, phone };
     }
 
     if (method === 'POST' && path === '/api/auth/login') {
@@ -133,7 +146,7 @@ function localApi(path, options = {}) {
         const otps = JSON.parse(localStorage.getItem('memora_local_otps') || '{}');
         otps[user.phone] = { userId: user.id, code };
         localStorage.setItem('memora_local_otps', JSON.stringify(otps));
-        return { requiresOtp: true, phone: user.phone, demoCode: code };
+        return { requiresOtp: true, phone: user.phone };
     }
 
     if (method === 'POST' && path === '/api/auth/verify-otp') {
@@ -307,9 +320,7 @@ authForm.addEventListener('submit', async (e) => {
         });
 
         pendingOtpPhone = data.phone;
-        otpInfo.textContent = data.demoCode
-            ? `A verification code has been sent on WhatsApp (Live Server demo code: ${data.demoCode})`
-            : `A 6-digit verification code has been sent on WhatsApp to ${data.phone}. Enter it below:`;
+        otpInfo.textContent = `A 6-digit verification code has been sent on WhatsApp to ${data.phone}. Enter it below:`;
 
         authForm.classList.add('hidden');
         otpForm.classList.remove('hidden');
