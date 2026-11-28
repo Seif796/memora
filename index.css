@@ -28,6 +28,47 @@ body {
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     padding: 36px 20px;
     line-height: 1.6;
+    overflow-x: hidden;
+}
+
+@keyframes fadeUp {
+    from {
+        opacity: 0;
+        transform: translateY(14px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes cardIn {
+    from {
+        opacity: 0;
+        transform: translateY(12px) scale(0.98);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes pulseDot {
+    0%, 100% {
+        box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.45);
+    }
+    50% {
+        box-shadow: 0 0 0 6px rgba(74, 222, 128, 0);
+    }
+}
+
+@keyframes nearbyGlow {
+    0%, 100% {
+        box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.28), 0 10px 24px rgba(0, 0, 0, 0.22);
+    }
+    50% {
+        box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.38), 0 12px 28px rgba(74, 222, 128, 0.14);
+    }
 }
 
 .hidden {
@@ -46,6 +87,7 @@ body {
     display: flex;
     flex-direction: column;
     gap: 20px;
+    animation: fadeUp 0.4s ease both;
 }
 
 .header {
@@ -54,6 +96,7 @@ body {
     align-items: flex-end;
     gap: 20px;
     flex-wrap: wrap;
+    animation: fadeUp 0.45s ease both;
 }
 
 .badge {
@@ -110,6 +153,7 @@ h1 {
     display: flex;
     flex-direction: column;
     gap: 18px;
+    animation: fadeUp 0.45s ease 0.08s both;
 }
 
 .auth-tabs {
@@ -269,6 +313,7 @@ h1 {
 
 .dot.ok {
     background: var(--success);
+    animation: pulseDot 2s infinite;
 }
 
 .dot.err {
@@ -354,6 +399,7 @@ button:active:not(:disabled) {
     padding: 14px 18px;
     border-radius: 14px;
     font-size: 0.95rem;
+    animation: fadeUp 0.3s ease both;
 }
 
 .toolbar {
@@ -402,17 +448,19 @@ button:active:not(:disabled) {
     flex-direction: column;
     gap: 10px;
     box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
-    transition: transform 0.2s ease, border-color 0.2s ease;
+    transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+    animation: cardIn 0.35s ease both;
 }
 
 .card:hover {
-    transform: translateY(-2px);
+    transform: translateY(-4px);
     border-color: var(--border);
+    box-shadow: 0 14px 30px rgba(0, 0, 0, 0.32);
 }
 
 .card.nearby {
     border-color: var(--success);
-    box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.25), 0 10px 24px rgba(0, 0, 0, 0.22);
+    animation: cardIn 0.35s ease both, nearbyGlow 2.2s ease-in-out infinite;
 }
 
 .card-top {
