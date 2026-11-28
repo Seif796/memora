@@ -1,17 +1,34 @@
 const TOKEN_KEY = 'memora_auth_token';
 const API_URL_KEY = 'memora_api_url';
+const BACKUP_URL_KEY = 'memora_backup_url';
 
-// Support optional ?server=https://...trycloudflare.com when hosted on GitHub Pages
+// Support optional ?server=...&backup=... URLs when hosted on GitHub Pages
 const urlParams = new URLSearchParams(window.location.search);
 if (urlParams.has('server')) {
     const customUrl = urlParams.get('server').trim().replace(/\/+$/, '');
-    if (customUrl) {
-        localStorage.setItem(API_URL_KEY, customUrl);
-    } else {
-        localStorage.removeItem(API_URL_KEY);
-    }
+    if (customUrl) localStorage.setItem(API_URL_KEY, customUrl);
+    else localStorage.removeItem(API_URL_KEY);
+}
+if (urlParams.has('backup')) {
+    const backupUrl = urlParams.get('backup').trim().replace(/\/+$/, '');
+    if (backupUrl) localStorage.setItem(BACKUP_URL_KEY, backupUrl);
+    else localStorage.removeItem(BACKUP_URL_KEY);
 }
 const API_BASE = localStorage.getItem(API_URL_KEY) || '';
+const BACKUP_BASE = localStorage.getItem(BACKUP_URL_KEY) || '';
+
+function getServerList() {
+    const list = [];
+    if (API_BASE) list.push(API_BASE);
+    else list.push('');
+
+    if (BACKUP_BASE && BACKUP_BASE !== API_BASE) {
+        list.push(BACKUP_BASE);
+    } else if (!API_BASE && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+        list.push('http://127.0.0.1:3001');
+    }
+    return list;
+}
 
 // Auth elements
 const authView = document.getElementById('auth-view');
@@ -84,20 +101,22 @@ async function api(path, options = {}) {
 
     const isFileProtocol = window.location.protocol === 'file:';
     if (!isFileProtocol) {
-        try {
-            const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
-            const contentType = res.headers.get('content-type') || '';
-            if (contentType.includes('application/json')) {
-                const data = await res.json();
-                if (!res.ok) {
-                    throw new Error(data.error || 'Request failed');
+        for (const base of getServerList()) {
+            try {
+                const res = await fetch(`${base}${path}`, { ...options, headers });
+                const contentType = res.headers.get('content-type') || '';
+                if (contentType.includes('application/json')) {
+                    const data = await res.json();
+                    if (!res.ok) {
+                        throw new Error(data.error || 'Request failed');
+                    }
+                    return data;
                 }
-                return data;
-            }
-            // Non-JSON response (e.g. Live Server 404/405) -> fall back to localStorage
-        } catch (err) {
-            if (err && err.message && err.message !== 'Failed to fetch') {
-                throw err;
+            } catch (err) {
+                if (err && err.message && err.message !== 'Failed to fetch') {
+                    throw err;
+                }
+                // Try next backup server on network failure
             }
         }
     }

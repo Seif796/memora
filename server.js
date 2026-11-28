@@ -41,8 +41,24 @@ loadEnv();
 
 const PORT = Number(process.env.PORT) || 3000;
 const REQUIRE_OTP = process.env.REQUIRE_OTP === 'true';
+const BACKUP_URL = (process.env.BACKUP_URL || '').replace(/\/+$/, '');
+const SYNC_KEY = process.env.SYNC_KEY || 'memora-sync';
 const REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/Seif796/memora/main/version.json';
 const REMOTE_TARBALL_URL = 'https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz';
+
+function saveAndSync(data) {
+    db.writeDb(data);
+    if (BACKUP_URL) {
+        fetch(`${BACKUP_URL}/api/sync`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-sync-key': SYNC_KEY
+            },
+            body: JSON.stringify({ db: data })
+        }).catch(() => {});
+    }
+}
 
 const PUBLIC_FILES = {
     '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -190,6 +206,26 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
+    if (req.method === 'GET' && pathname === '/api/health') {
+        return sendJson(res, 200, { ok: true, port: PORT, version: getLocalVersion().version });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/sync') {
+        if ((req.headers['x-sync-key'] || '') !== SYNC_KEY) {
+            return sendJson(res, 403, { error: 'Invalid sync key' });
+        }
+        try {
+            const body = await readBody(req);
+            if (body && body.db && Array.isArray(body.db.users)) {
+                db.writeDb(body.db);
+                return sendJson(res, 200, { ok: true });
+            }
+            return sendJson(res, 400, { error: 'Invalid sync payload' });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
     // Check for remote updates
     if (req.method === 'GET' && pathname === '/api/update/check') {
         const local = getLocalVersion();
@@ -277,7 +313,7 @@ const server = http.createServer(async (req, res) => {
 
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
-            db.writeDb(data);
+            saveAndSync(data);
 
             return sendJson(res, 200, { token, user: publicUser(user) });
         } catch (err) {
@@ -308,7 +344,7 @@ const server = http.createServer(async (req, res) => {
             data.otps = data.otps.filter((o) => o.phone !== phone);
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
-            db.writeDb(data);
+            saveAndSync(data);
 
             return sendJson(res, 200, { token, user: publicUser(user) });
         } catch (err) {
@@ -399,7 +435,7 @@ const server = http.createServer(async (req, res) => {
                 };
 
                 data.tasks.unshift(newTask);
-                db.writeDb(data);
+                saveAndSync(data);
 
                 const placeLabel = newTask.placeName ? `\nPlace: ${newTask.placeName}` : '';
                 sendTelegramMessage(
