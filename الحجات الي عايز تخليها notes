@@ -14,8 +14,10 @@ Completed updates:
 - Removed the demo OTP code from the website UI so verification codes are sent strictly via WhatsApp, and enabled CORS in `server.js` so GitHub Pages can connect directly to the Termux server via `?server=<tunnel-url>`.
 - Added an automatic update system (`version.json`, `/api/update/check`, `/api/update/apply`, `start.bat`) and an Admin Control Panel (`/api/admin/*`) for managing users, tasks, and one-click updates.
 - Added PWA `manifest.json` and updated `start.bat` to launch Memora as a standalone desktop application window (`--app` mode without browser tabs or address bar).
+- Built native Windows `Memora.exe` launcher with embedded app icon, placed on `E:\Memora.exe` and published to GitHub Releases.
 - Added sliding tab pill and smooth form transition animations when switching between Log In and Sign Up (`index.css`, `app.js`).
 - Added cache-busting query strings (`?v=2`) in `index.html` and `will-change: transform` in `index.css` so Chrome loads the latest animations immediately.
 - Removed the demo OTP code from the website UI so verification codes are sent strictly via WhatsApp, and enabled CORS in `server.js` so GitHub Pages can connect directly to the Termux server via `?server=<tunnel-url>`.
 - Added an automatic update system (`version.json`, `/api/update/check`, `/api/update/apply`, `start.bat`) and an Admin Control Panel (`/api/admin/*`) for managing users, tasks, and one-click updates.
 - Added PWA `manifest.json` and updated `start.bat` to launch Memora as a standalone desktop application window (`--app` mode without browser tabs or address bar).
+- Built native Windows `Memora.exe` launcher with embedded app icon, placed on `E:\Memora.exe` and published to GitHub Releases.
