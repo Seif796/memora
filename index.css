@@ -177,6 +177,7 @@ h1 {
     border: 1px solid rgba(79, 195, 247, 0.28);
     border-radius: 9px;
     transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
     pointer-events: none;
 }
 
