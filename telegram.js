@@ -5,6 +5,7 @@ const { execFile } = require('node:child_process');
 const db = require(path.join(__dirname, 'db.js'));
 
 const CHAT_ID_FILE = path.join(__dirname, 'Secert', 'chat-id.txt');
+const UPDATED_FLAG_FILE = path.join(__dirname, 'Secert', 'just-updated.txt');
 let cachedChatId = process.env.TELEGRAM_CHAT_ID || (fs.existsSync(CHAT_ID_FILE) ? fs.readFileSync(CHAT_ID_FILE, 'utf8').trim() : '');
 let lastUpdateOffset = 0;
 const deviceApprovals = new Map();
@@ -207,6 +208,10 @@ async function handleBotCommands() {
                         `Updated to v${ver || 'latest'}!\nFiles synced (${fileNames.length}):\n${fileNames.join('\n')}\n\nRestarting server now...`,
                         chatId
                     );
+                    try {
+                        fs.mkdirSync(path.dirname(UPDATED_FLAG_FILE), { recursive: true });
+                        fs.writeFileSync(UPDATED_FLAG_FILE, `${chatId}|${ver || 'latest'}`, 'utf8');
+                    } catch {}
                     setTimeout(() => process.exit(42), 500);
                 } catch (err) {
                     await sendTelegramMessage(`Update failed: ${err.message}`, chatId);
@@ -238,6 +243,16 @@ async function handleBotCommands() {
 function initTelegramBot() {
     if (!getBotToken()) return;
     console.log('[Telegram] Bot polling started.');
+    if (fs.existsSync(UPDATED_FLAG_FILE)) {
+        try {
+            const raw = fs.readFileSync(UPDATED_FLAG_FILE, 'utf8').trim();
+            fs.unlinkSync(UPDATED_FLAG_FILE);
+            const [targetChat, ver] = raw.split('|');
+            if (targetChat) {
+                sendTelegramMessage(`أنا خلصت! السيرفر اشتغل تاني وجاهز (v${ver || 'latest'})`, targetChat).catch(() => {});
+            }
+        } catch {}
+    }
     handleBotCommands();
     setInterval(handleBotCommands, 2500);
 }

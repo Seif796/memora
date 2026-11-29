@@ -1,4 +1,4 @@
 {
-  "version": "1.8.2",
-  "notes": "Show list of all synced files and version number in Telegram when running /update."
+  "version": "1.8.3",
+  "notes": "Send Telegram confirmation message after server finishes restarting from /update."
 }
