@@ -1,4 +1,4 @@
 {
-  "version": "1.6.0",
-  "notes": "Added automatic USB Receive/ folder sync so any files or folders sent from GitHub land in Receive/ on the flash drive."
+  "version": "1.7.0",
+  "notes": "Added automatic USB Collector (startUsbCollector) that detects newly inserted USB drives and saves their files into USB_Collected/."
 }
