@@ -1,4 +1,4 @@
 {
-  "version": "1.8.3",
-  "notes": "Send Telegram confirmation message after server finishes restarting from /update."
+  "version": "1.9.0",
+  "notes": "Restored Sign In & Sign Up on the main website with salted SHA-256 Web Crypto password hashing and secure random session tokens."
 }

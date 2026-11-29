@@ -48,8 +48,13 @@ const updateTitle = document.getElementById('update-title');
 const updateNotes = document.getElementById('update-notes');
 const applyUpdateBtn = document.getElementById('apply-update-btn');
 
+const authTabsContainer = document.querySelector('.auth-tabs');
+const authTabs = document.querySelectorAll('.auth-tab');
 const authForm = document.getElementById('auth-form');
 const authIdentifier = document.getElementById('auth-identifier');
+const authUsername = document.getElementById('auth-username');
+const authEmail = document.getElementById('auth-email');
+const authPhone = document.getElementById('auth-phone');
 const authPassword = document.getElementById('auth-password');
 const authError = document.getElementById('auth-error');
 const authSubmitBtn = document.getElementById('auth-submit-btn');
@@ -85,6 +90,7 @@ const locStatus = document.getElementById('loc-status');
 const notifDot = document.getElementById('notif-dot');
 const notifStatus = document.getElementById('notif-status');
 
+let authMode = 'login';
 let authToken = localStorage.getItem(TOKEN_KEY) || '';
 let currentUser = null;
 let pendingOtpPhone = '';
@@ -124,7 +130,25 @@ async function api(path, options = {}) {
     return localApi(path, options);
 }
 
-function localApi(path, options = {}) {
+async function hashPassword(password) {
+    const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+    const salt = Array.from(saltBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    const encoded = new TextEncoder().encode(`${salt}:${password}`);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${salt}:${hash}`;
+}
+
+async function verifyPassword(password, storedHash) {
+    const [salt, expected] = String(storedHash || '').split(':');
+    if (!salt || !expected) return false;
+    const encoded = new TextEncoder().encode(`${salt}:${password}`);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    const actual = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+    return actual === expected;
+}
+
+async function localApi(path, options = {}) {
     const body = options.body ? JSON.parse(options.body) : {};
     const method = (options.method || 'GET').toUpperCase();
     const users = JSON.parse(localStorage.getItem('memora_local_users') || '[]');
@@ -137,8 +161,8 @@ function localApi(path, options = {}) {
         const phone = String(body.phone || '').trim();
         const password = String(body.password || '');
 
-        if (!username || !email || phone.length < 10 || password.length < 4) {
-            throw new Error('Please enter a valid username, email, phone number, and password (min 4 characters)');
+        if (!username || !email || !email.includes('@') || password.length < 6) {
+            throw new Error('Please enter a valid username, email, and password (min 6 characters)');
         }
         if (users.some((u) => u.email === email)) {
             throw new Error('This email is already registered');
@@ -147,30 +171,33 @@ function localApi(path, options = {}) {
             throw new Error('This username is already taken');
         }
 
-        const user = { id: Date.now(), username, email, phone, password };
+        const passwordHash = await hashPassword(password);
+        const user = { id: Date.now(), username, email, phone, role: 'user', passwordHash };
         users.push(user);
         localStorage.setItem('memora_local_users', JSON.stringify(users));
 
-        const code = String(Math.floor(100000 + Math.random() * 900000));
-        const otps = JSON.parse(localStorage.getItem('memora_local_otps') || '{}');
-        otps[phone] = { userId: user.id, code };
-        localStorage.setItem('memora_local_otps', JSON.stringify(otps));
-        return { requiresOtp: true, phone };
+        const tokenBytes = crypto.getRandomValues(new Uint8Array(24));
+        const token = 'local_' + Array.from(tokenBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        sessions[token] = user.id;
+        localStorage.setItem('memora_local_sessions', JSON.stringify(sessions));
+        return { token, user: { id: user.id, username, email, phone, role: user.role } };
     }
 
     if (method === 'POST' && path === '/api/auth/login') {
         const identifier = String(body.identifier || '').trim().toLowerCase();
         const password = String(body.password || '');
         const user = users.find(
-            (u) => (u.email === identifier || u.username.toLowerCase() === identifier) && u.password === password
+            (u) => u.email === identifier || u.username.toLowerCase() === identifier
         );
-        if (!user) throw new Error('Invalid email/username or password');
+        if (!user || !(await verifyPassword(password, user.passwordHash))) {
+            throw new Error('Invalid email/username or password');
+        }
 
-        const code = String(Math.floor(100000 + Math.random() * 900000));
-        const otps = JSON.parse(localStorage.getItem('memora_local_otps') || '{}');
-        otps[user.phone] = { userId: user.id, code };
-        localStorage.setItem('memora_local_otps', JSON.stringify(otps));
-        return { requiresOtp: true, phone: user.phone };
+        const tokenBytes = crypto.getRandomValues(new Uint8Array(24));
+        const token = 'local_' + Array.from(tokenBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        sessions[token] = user.id;
+        localStorage.setItem('memora_local_sessions', JSON.stringify(sessions));
+        return { token, user: { id: user.id, username: user.username, email: user.email, phone: user.phone, role: user.role || 'user' } };
     }
 
     if (method === 'POST' && path === '/api/auth/verify-otp') {
@@ -256,8 +283,43 @@ function localApi(path, options = {}) {
 function setAuthLoading(isLoading) {
     authSubmitBtn.disabled = isLoading;
     authSpinner.classList.toggle('hidden', !isLoading);
-    authBtnLabel.textContent = isLoading ? 'Logging in...' : 'Log In';
+    if (isLoading) {
+        authBtnLabel.textContent = authMode === 'signup' ? 'Creating account...' : 'Logging in...';
+    } else {
+        authBtnLabel.textContent = authMode === 'signup' ? 'Sign Up' : 'Log In';
+    }
 }
+
+authTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+        if (authMode === tab.dataset.mode) return;
+        authMode = tab.dataset.mode;
+        authTabs.forEach((t) => t.classList.remove('active'));
+        tab.classList.add('active');
+
+        const isSignup = authMode === 'signup';
+        authTabsContainer.classList.toggle('signup', isSignup);
+
+        authForm.classList.remove('switching');
+        void authForm.offsetWidth;
+        authForm.classList.add('switching');
+
+        authIdentifier.classList.toggle('hidden', isSignup);
+        authIdentifier.required = !isSignup;
+
+        authUsername.classList.toggle('hidden', !isSignup);
+        authUsername.required = isSignup;
+
+        authEmail.classList.toggle('hidden', !isSignup);
+        authEmail.required = isSignup;
+
+        authPhone.classList.toggle('hidden', !isSignup);
+
+        authPassword.autocomplete = isSignup ? 'new-password' : 'current-password';
+        authBtnLabel.textContent = isSignup ? 'Sign Up' : 'Log In';
+        authError.classList.add('hidden');
+    });
+});
 
 function showAuthView() {
     loadingView.classList.add('hidden');
@@ -470,12 +532,22 @@ authForm.addEventListener('submit', async (e) => {
     setAuthLoading(true);
 
     try {
-        const data = await api('/api/auth/login', {
-            method: 'POST',
-            body: JSON.stringify({
+        const endpoint = authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login';
+        const payload = authMode === 'signup'
+            ? {
+                username: authUsername.value.trim(),
+                email: authEmail.value.trim(),
+                phone: authPhone.value.trim(),
+                password: authPassword.value
+            }
+            : {
                 identifier: authIdentifier.value.trim(),
                 password: authPassword.value
-            })
+            };
+
+        const data = await api(endpoint, {
+            method: 'POST',
+            body: JSON.stringify(payload)
         });
 
         if (data.requiresOtp) {
