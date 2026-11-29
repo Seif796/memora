@@ -1,4 +1,4 @@
 {
-  "version": "1.9.5",
-  "notes": "Send phone files directly to Laptop Receive/ folder when /recive is triggered on Telegram."
+  "version": "1.9.6",
+  "notes": "Ask user to pull from GitHub (1) or Phone Server (2) and save all files into Desktop\\New."
 }
