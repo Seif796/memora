@@ -1,4 +1,4 @@
 {
-  "version": "1.8.1",
-  "notes": "Persist Telegram Chat ID in Secert/chat-id.txt and validate approval message delivery."
+  "version": "1.8.2",
+  "notes": "Show list of all synced files and version number in Telegram when running /update."
 }

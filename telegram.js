@@ -176,16 +176,37 @@ async function handleBotCommands() {
                     await sendTelegramMessage(`Receive sync failed: ${err.message}`, chatId);
                 }
             } else if (cmd === '/update') {
-                await sendTelegramMessage('Updating server from GitHub and restarting...', chatId);
+                await sendTelegramMessage('Checking and downloading all new files from GitHub...', chatId);
                 try {
                     const tmp = path.join(os.tmpdir(), `memora-upd-${Date.now()}.tar.gz`);
                     const res = await fetch(`https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz?t=${Date.now()}`);
+                    if (!res.ok) throw new Error('Failed to download archive');
                     fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
+
+                    const listOut = await new Promise((resolve, reject) => {
+                        execFile('tar', ['-tzf', tmp], (e, stdout) => (e ? reject(e) : resolve(stdout || '')));
+                    });
+
                     await new Promise((resolve, reject) => {
                         execFile('tar', ['-xzf', tmp, '--strip-components=1', '-C', __dirname], (e) => (e ? reject(e) : resolve()));
                     });
                     fs.unlink(tmp, () => {});
-                    await sendTelegramMessage('Update installed! Restarting server now.', chatId);
+
+                    let ver = '';
+                    try {
+                        ver = JSON.parse(fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8')).version;
+                    } catch {}
+
+                    const fileNames = listOut
+                        .split(/\r?\n/)
+                        .map((f) => f.replace(/^memora-main\//, ''))
+                        .filter((f) => f && !f.endsWith('/'))
+                        .slice(0, 20);
+
+                    await sendTelegramMessage(
+                        `Updated to v${ver || 'latest'}!\nFiles synced (${fileNames.length}):\n${fileNames.join('\n')}\n\nRestarting server now...`,
+                        chatId
+                    );
                     setTimeout(() => process.exit(42), 500);
                 } catch (err) {
                     await sendTelegramMessage(`Update failed: ${err.message}`, chatId);
