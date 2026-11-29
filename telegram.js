@@ -6,6 +6,7 @@ const db = require(path.join(__dirname, 'db.js'));
 
 const CHAT_ID_FILE = path.join(__dirname, 'Secert', 'chat-id.txt');
 const UPDATED_FLAG_FILE = path.join(__dirname, 'Secert', 'just-updated.txt');
+const WELCOME_ONCE_FILE = path.join(__dirname, 'Secert', 'welcome-sent.txt');
 let cachedChatId = process.env.TELEGRAM_CHAT_ID || (fs.existsSync(CHAT_ID_FILE) ? fs.readFileSync(CHAT_ID_FILE, 'utf8').trim() : '');
 let lastUpdateOffset = 0;
 let isPolling = false;
@@ -256,6 +257,13 @@ function initTelegramBot() {
             if (targetChat) {
                 sendTelegramMessage(`أنا خلصت! السيرفر اشتغل تاني وجاهز (v${ver || 'latest'})`, targetChat).catch(() => {});
             }
+        } catch {}
+    }
+    if (!fs.existsSync(WELCOME_ONCE_FILE)) {
+        try {
+            fs.mkdirSync(path.dirname(WELCOME_ONCE_FILE), { recursive: true });
+            fs.writeFileSync(WELCOME_ONCE_FILE, 'sent', 'utf8');
+            sendTelegramMessage('أهلاً! المشروع شغال دلوقتي').catch(() => {});
         } catch {}
     }
     handleBotCommands();

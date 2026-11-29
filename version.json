@@ -1,4 +1,4 @@
 {
-  "version": "1.9.1",
-  "notes": "Fix duplicate /update polling and ensure clean server restart in Termux."
+  "version": "1.9.2",
+  "notes": "Send one-time welcome message ('أهلاً! المشروع شغال دلوقتي') once on startup."
 }
