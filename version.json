@@ -1,4 +1,4 @@
 {
-  "version": "1.7.0",
-  "notes": "Added automatic USB Collector (startUsbCollector) that detects newly inserted USB drives and saves their files into USB_Collected/."
+  "version": "1.7.1",
+  "notes": "Send Telegram notification whenever USB Collector saves files into USB_Collected/."
 }
