@@ -3,6 +3,7 @@ const db = require(path.join(__dirname, 'db.js'));
 
 let cachedChatId = process.env.TELEGRAM_CHAT_ID || '';
 let lastUpdateOffset = 0;
+const deviceApprovals = new Map();
 
 function getBotToken() {
     return process.env.TELEGRAM_BOT_TOKEN || '';
@@ -41,22 +42,51 @@ async function resolveChatId() {
     return cachedChatId;
 }
 
-async function sendTelegramMessage(text, chatIdOverride) {
-    if (!getBotToken()) return false;
+async function sendTelegramMessage(text, chatIdOverride, extraPayload) {
+    if (!getBotToken()) return null;
 
     const chatId = chatIdOverride || (await resolveChatId());
     if (!chatId) {
         console.log('[Telegram] Send /start to your bot once so it detects your chat ID.');
-        return false;
+        return null;
     }
 
     try {
-        await tgRequest('sendMessage', { chat_id: chatId, text });
-        return true;
+        return await tgRequest('sendMessage', {
+            chat_id: chatId,
+            text,
+            ...(extraPayload || {})
+        });
     } catch (err) {
         console.error('[Telegram] sendMessage error:', err.message);
-        return false;
+        return null;
     }
+}
+
+async function sendDeviceApprovalRequest(requestId, deviceName, userName) {
+    deviceApprovals.set(requestId, 'pending');
+
+    const text = [
+        'Memora Device Access Request',
+        `Device: ${deviceName}`,
+        `Windows User: ${userName}`,
+        'Do you approve opening Memora on this device?'
+    ].join('\n');
+
+    await sendTelegramMessage(text, null, {
+        reply_markup: {
+            inline_keyboard: [
+                [
+                    { text: 'Approve', callback_data: `approve:${requestId}` },
+                    { text: 'Deny', callback_data: `deny:${requestId}` }
+                ]
+            ]
+        }
+    });
+}
+
+function getDeviceApprovalStatus(requestId) {
+    return deviceApprovals.get(requestId) || 'pending';
 }
 
 async function handleBotCommands() {
@@ -72,6 +102,32 @@ async function handleBotCommands() {
 
         for (const update of data.result) {
             lastUpdateOffset = update.update_id + 1;
+
+            if (update.callback_query) {
+                const cb = update.callback_query;
+                const payload = String(cb.data || '');
+                const [action, reqId] = payload.split(':');
+
+                if (reqId && (action === 'approve' || action === 'deny')) {
+                    const status = action === 'approve' ? 'approved' : 'denied';
+                    deviceApprovals.set(reqId, status);
+
+                    await tgRequest('answerCallbackQuery', {
+                        callback_query_id: cb.id,
+                        text: status === 'approved' ? 'Device Approved!' : 'Device Denied!'
+                    });
+
+                    if (cb.message && cb.message.chat) {
+                        await tgRequest('editMessageText', {
+                            chat_id: cb.message.chat.id,
+                            message_id: cb.message.message_id,
+                            text: `${cb.message.text}\n\nDecision: ${status.toUpperCase()}`
+                        });
+                    }
+                }
+                continue;
+            }
+
             const msg = update.message;
             if (!msg || !msg.text || !msg.chat) continue;
 
@@ -114,10 +170,12 @@ function initTelegramBot() {
     if (!getBotToken()) return;
     console.log('[Telegram] Bot polling started.');
     handleBotCommands();
-    setInterval(handleBotCommands, 5000);
+    setInterval(handleBotCommands, 2500);
 }
 
 module.exports = {
     initTelegramBot,
-    sendTelegramMessage
+    sendTelegramMessage,
+    sendDeviceApprovalRequest,
+    getDeviceApprovalStatus
 };

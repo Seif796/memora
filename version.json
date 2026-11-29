@@ -1,4 +1,4 @@
 {
-  "version": "1.4.0",
-  "notes": "Added 12-Tool Admin Control Center to edit server settings, switch servers, manage users/tasks, Telegram, WhatsApp, and backups."
+  "version": "1.5.0",
+  "notes": "Added Telegram Owner Approval Gate: any device opening Memora must be approved from your Telegram bot."
 }

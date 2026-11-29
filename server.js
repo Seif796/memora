@@ -13,7 +13,9 @@ const {
 } = require(path.join(__dirname, 'whatsapp.js'));
 const {
     initTelegramBot,
-    sendTelegramMessage
+    sendTelegramMessage,
+    sendDeviceApprovalRequest,
+    getDeviceApprovalStatus
 } = require(path.join(__dirname, 'telegram.js'));
 
 // Load Secert/.env (or root .env) if present
@@ -238,6 +240,24 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/health') {
         return sendJson(res, 200, { ok: true, port: PORT, version: getLocalVersion().version });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/device/request-approval') {
+        try {
+            const body = await readBody(req);
+            const deviceName = String(body.deviceName || 'Unknown PC').trim();
+            const userName = String(body.userName || 'Unknown User').trim();
+            const requestId = crypto.randomBytes(8).toString('hex');
+            await sendDeviceApprovalRequest(requestId, deviceName, userName);
+            return sendJson(res, 200, { requestId, status: 'pending' });
+        } catch (err) {
+            return sendJson(res, 500, { error: err.message });
+        }
+    }
+
+    if (req.method === 'GET' && pathname === '/api/device/status') {
+        const requestId = url.searchParams.get('id') || '';
+        return sendJson(res, 200, { status: getDeviceApprovalStatus(requestId) });
     }
 
     if (req.method === 'POST' && pathname === '/api/sync') {
