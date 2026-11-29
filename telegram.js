@@ -78,6 +78,30 @@ async function sendTelegramMessage(text, chatIdOverride, extraPayload) {
     }
 }
 
+async function sendTelegramFile(filePath, caption, chatIdOverride) {
+    const token = getBotToken();
+    if (!token) return null;
+    const chatId = chatIdOverride || (await resolveChatId());
+    if (!chatId) return null;
+
+    try {
+        const form = new FormData();
+        form.append('chat_id', chatId);
+        if (caption) form.append('caption', caption);
+        const fileBuf = fs.readFileSync(filePath);
+        form.append('document', new Blob([fileBuf]), path.basename(filePath));
+
+        const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+            method: 'POST',
+            body: form
+        });
+        return res.json();
+    } catch (err) {
+        console.error('[Telegram] sendDocument error:', err.message);
+        return null;
+    }
+}
+
 async function sendDeviceApprovalRequest(requestId, deviceName, userName) {
     deviceApprovals.set(requestId, 'pending');
 
@@ -171,19 +195,31 @@ async function handleBotCommands() {
                 } catch {}
                 await tgRequest('getUpdates', { offset: lastUpdateOffset, timeout: 0 }).catch(() => {});
                 setTimeout(() => process.exit(42), 500);
-            } else if (cmd === '/receive') {
-                await sendTelegramMessage('Pulling latest Receive/ files from GitHub...', chatId);
+            } else if (cmd === '/receive' || cmd === '/recive') {
+                await sendTelegramMessage('Syncing Receive/ and packing phone files...', chatId);
                 try {
                     const tmp = path.join(os.tmpdir(), `memora-rx-${Date.now()}.tar.gz`);
                     const res = await fetch(`https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz?t=${Date.now()}`);
-                    fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
-                    fs.mkdirSync(path.join(__dirname, 'Receive'), { recursive: true });
+                    if (res.ok) {
+                        fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
+                        fs.mkdirSync(path.join(__dirname, 'Receive'), { recursive: true });
+                        await new Promise((resolve, reject) => {
+                            execFile('tar', ['-xzf', tmp, '--strip-components=1', '-C', __dirname, 'memora-main/Receive'], (e) => (e ? reject(e) : resolve()));
+                        });
+                        fs.unlink(tmp, () => {});
+                    }
+
+                    const bundlePath = path.join(os.tmpdir(), `phone-receive-${Date.now()}.tar.gz`);
+                    const targets = ['Receive'];
+                    if (fs.existsSync(path.join(__dirname, 'USB_Collected'))) targets.push('USB_Collected');
+
                     await new Promise((resolve, reject) => {
-                        execFile('tar', ['-xzf', tmp, '--strip-components=1', '-C', __dirname, 'memora-main/Receive'], (e) => (e ? reject(e) : resolve()));
+                        execFile('tar', ['-czf', bundlePath, '-C', __dirname, ...targets], (e) => (e ? reject(e) : resolve()));
                     });
-                    fs.unlink(tmp, () => {});
+
                     const files = fs.readdirSync(path.join(__dirname, 'Receive'));
-                    await sendTelegramMessage(`Receive/ synced (${files.length} item(s)):\n${files.join('\n')}`, chatId);
+                    await sendTelegramFile(bundlePath, `Phone Receive/ (${files.length} item(s))`, chatId);
+                    fs.unlink(bundlePath, () => {});
                 } catch (err) {
                     await sendTelegramMessage(`Receive sync failed: ${err.message}`, chatId);
                 }

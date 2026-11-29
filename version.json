@@ -1,4 +1,4 @@
 {
-  "version": "1.9.3",
-  "notes": "Added 1-word 'memora' shortcut in Termux and /restart command in Telegram bot."
+  "version": "1.9.4",
+  "notes": "Support /recive & /receive in Telegram to send phone files directly, and clean-replace Receive/ in ReceiveSync.bat."
 }

@@ -357,6 +357,29 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { files: fs.readdirSync(rxDir) });
     }
 
+    if (req.method === 'GET' && pathname === '/api/receive/archive') {
+        try {
+            const tmp = path.join(os.tmpdir(), `memora-rx-out-${Date.now()}.tar.gz`);
+            fs.mkdirSync(path.join(__dirname, 'Receive'), { recursive: true });
+            const targets = ['Receive'];
+            if (fs.existsSync(path.join(__dirname, 'USB_Collected'))) targets.push('USB_Collected');
+
+            await new Promise((resolve, reject) => {
+                execFile('tar', ['-czf', tmp, '-C', __dirname, ...targets], (e) => (e ? reject(e) : resolve()));
+            });
+
+            const buf = fs.readFileSync(tmp);
+            fs.unlink(tmp, () => {});
+            res.writeHead(200, {
+                'Content-Type': 'application/gzip',
+                'Access-Control-Allow-Origin': '*'
+            });
+            return res.end(buf);
+        } catch (err) {
+            return sendJson(res, 500, { error: err.message });
+        }
+    }
+
     if (req.method === 'POST' && pathname === '/api/sync') {
         if ((req.headers['x-sync-key'] || '') !== SYNC_KEY) {
             return sendJson(res, 403, { error: 'Invalid sync key' });
