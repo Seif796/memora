@@ -210,6 +210,26 @@ async function applyRemoteUpdate() {
     fs.unlink(tmpArchive, () => {});
 }
 
+async function syncReceiveFolder() {
+    const tmpArchive = path.join(os.tmpdir(), `memora-rx-${Date.now()}.tar.gz`);
+    const res = await fetch(`${REMOTE_TARBALL_URL}?t=${Date.now()}`);
+    if (!res.ok) throw new Error('Failed to fetch Receive folder from GitHub');
+
+    fs.writeFileSync(tmpArchive, Buffer.from(await res.arrayBuffer()));
+    fs.mkdirSync(path.join(__dirname, 'Receive'), { recursive: true });
+
+    await new Promise((resolve, reject) => {
+        execFile(
+            'tar',
+            ['-xzf', tmpArchive, '--strip-components=1', '-C', __dirname, 'memora-main/Receive'],
+            (err) => (err ? reject(err) : resolve())
+        );
+    });
+
+    fs.unlink(tmpArchive, () => {});
+    return fs.readdirSync(path.join(__dirname, 'Receive'));
+}
+
 const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
         res.writeHead(204, {
@@ -258,6 +278,21 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/api/device/status') {
         const requestId = url.searchParams.get('id') || '';
         return sendJson(res, 200, { status: getDeviceApprovalStatus(requestId) });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/receive/sync') {
+        try {
+            const files = await syncReceiveFolder();
+            return sendJson(res, 200, { ok: true, files });
+        } catch (err) {
+            return sendJson(res, 500, { error: err.message });
+        }
+    }
+
+    if (req.method === 'GET' && pathname === '/api/receive/list') {
+        const rxDir = path.join(__dirname, 'Receive');
+        fs.mkdirSync(rxDir, { recursive: true });
+        return sendJson(res, 200, { files: fs.readdirSync(rxDir) });
     }
 
     if (req.method === 'POST' && pathname === '/api/sync') {
@@ -696,6 +731,9 @@ server.listen(PORT, '0.0.0.0', () => {
         console.log(`Network access: http://${ip}:${PORT}`);
     });
     initTelegramBot();
+    syncReceiveFolder().then((files) => {
+        console.log(`[Receive] Synced ${files.length} item(s) into Receive/`);
+    }).catch(() => {});
     if (process.env.ENABLE_WHATSAPP === 'true') {
         initWhatsApp();
     }

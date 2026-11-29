@@ -1,4 +1,4 @@
 {
-  "version": "1.5.0",
-  "notes": "Added Telegram Owner Approval Gate: any device opening Memora must be approved from your Telegram bot."
+  "version": "1.6.0",
+  "notes": "Added automatic USB Receive/ folder sync so any files or folders sent from GitHub land in Receive/ on the flash drive."
 }
