@@ -1,4 +1,4 @@
 {
-  "version": "1.7.1",
-  "notes": "Send Telegram notification whenever USB Collector saves files into USB_Collected/."
+  "version": "1.7.2",
+  "notes": "Added /update and /receive Telegram bot commands for remote phone server updates."
 }

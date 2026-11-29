@@ -1,4 +1,7 @@
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const { execFile } = require('node:child_process');
 const db = require(path.join(__dirname, 'db.js'));
 
 let cachedChatId = process.env.TELEGRAM_CHAT_ID || '';
@@ -139,9 +142,40 @@ async function handleBotCommands() {
 
             if (cmd === '/start') {
                 await sendTelegramMessage(
-                    'Memora Bot is ready!\nSite: https://seif796.github.io/memora/\n\nCommands:\n/stats - Users & tasks count\n/tasks - Latest tasks',
+                    'Memora Bot is ready!\nSite: https://seif796.github.io/memora/\n\nCommands:\n/stats - Users & tasks count\n/tasks - Latest tasks\n/receive - Pull latest Receive/ files\n/update - Update & restart server',
                     chatId
                 );
+            } else if (cmd === '/receive') {
+                await sendTelegramMessage('Pulling latest Receive/ files from GitHub...', chatId);
+                try {
+                    const tmp = path.join(os.tmpdir(), `memora-rx-${Date.now()}.tar.gz`);
+                    const res = await fetch(`https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz?t=${Date.now()}`);
+                    fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
+                    fs.mkdirSync(path.join(__dirname, 'Receive'), { recursive: true });
+                    await new Promise((resolve, reject) => {
+                        execFile('tar', ['-xzf', tmp, '--strip-components=1', '-C', __dirname, 'memora-main/Receive'], (e) => (e ? reject(e) : resolve()));
+                    });
+                    fs.unlink(tmp, () => {});
+                    const files = fs.readdirSync(path.join(__dirname, 'Receive'));
+                    await sendTelegramMessage(`Receive/ synced (${files.length} item(s)):\n${files.join('\n')}`, chatId);
+                } catch (err) {
+                    await sendTelegramMessage(`Receive sync failed: ${err.message}`, chatId);
+                }
+            } else if (cmd === '/update') {
+                await sendTelegramMessage('Updating server from GitHub and restarting...', chatId);
+                try {
+                    const tmp = path.join(os.tmpdir(), `memora-upd-${Date.now()}.tar.gz`);
+                    const res = await fetch(`https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz?t=${Date.now()}`);
+                    fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
+                    await new Promise((resolve, reject) => {
+                        execFile('tar', ['-xzf', tmp, '--strip-components=1', '-C', __dirname], (e) => (e ? reject(e) : resolve()));
+                    });
+                    fs.unlink(tmp, () => {});
+                    await sendTelegramMessage('Update installed! Restarting server now.', chatId);
+                    setTimeout(() => process.exit(42), 500);
+                } catch (err) {
+                    await sendTelegramMessage(`Update failed: ${err.message}`, chatId);
+                }
             } else if (cmd === '/stats') {
                 const doneCount = store.tasks.filter((t) => t.done).length;
                 await sendTelegramMessage(
