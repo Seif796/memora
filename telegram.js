@@ -4,9 +4,18 @@ const os = require('node:os');
 const { execFile } = require('node:child_process');
 const db = require(path.join(__dirname, 'db.js'));
 
-let cachedChatId = process.env.TELEGRAM_CHAT_ID || '';
+const CHAT_ID_FILE = path.join(__dirname, 'Secert', 'chat-id.txt');
+let cachedChatId = process.env.TELEGRAM_CHAT_ID || (fs.existsSync(CHAT_ID_FILE) ? fs.readFileSync(CHAT_ID_FILE, 'utf8').trim() : '');
 let lastUpdateOffset = 0;
 const deviceApprovals = new Map();
+
+function saveChatId(id) {
+    cachedChatId = String(id).trim();
+    try {
+        fs.mkdirSync(path.dirname(CHAT_ID_FILE), { recursive: true });
+        fs.writeFileSync(CHAT_ID_FILE, cachedChatId, 'utf8');
+    } catch {}
+}
 
 function getBotToken() {
     return process.env.TELEGRAM_BOT_TOKEN || '';
@@ -34,7 +43,7 @@ async function resolveChatId() {
                 lastUpdateOffset = Math.max(lastUpdateOffset, item.update_id + 1);
                 const msg = item.message || item.my_chat_member;
                 if (msg && msg.chat && msg.chat.id) {
-                    cachedChatId = String(msg.chat.id);
+                    saveChatId(msg.chat.id);
                 }
             }
         }
@@ -76,7 +85,7 @@ async function sendDeviceApprovalRequest(requestId, deviceName, userName) {
         'Do you approve opening Memora on this device?'
     ].join('\n');
 
-    await sendTelegramMessage(text, null, {
+    const res = await sendTelegramMessage(text, null, {
         reply_markup: {
             inline_keyboard: [
                 [
@@ -86,6 +95,10 @@ async function sendDeviceApprovalRequest(requestId, deviceName, userName) {
             ]
         }
     });
+
+    if (!res || !res.ok) {
+        throw new Error('Could not send Telegram approval. Set TELEGRAM_CHAT_ID in Secert/.env or send /start to your bot.');
+    }
 }
 
 function getDeviceApprovalStatus(requestId) {
@@ -135,14 +148,15 @@ async function handleBotCommands() {
             if (!msg || !msg.text || !msg.chat) continue;
 
             const chatId = String(msg.chat.id);
-            if (!cachedChatId) cachedChatId = chatId;
+            if (!cachedChatId) saveChatId(chatId);
 
             const cmd = msg.text.trim().split(' ')[0].toLowerCase();
             const store = db.readDb();
 
             if (cmd === '/start') {
+                saveChatId(chatId);
                 await sendTelegramMessage(
-                    'Memora Bot is ready!\nSite: https://seif796.github.io/memora/\n\nCommands:\n/stats - Users & tasks count\n/tasks - Latest tasks\n/receive - Pull latest Receive/ files\n/update - Update & restart server',
+                    `Memora Bot is ready!\nYour Chat ID: ${chatId}\nSite: https://seif796.github.io/memora/\n\nCommands:\n/stats - Users & tasks count\n/tasks - Latest tasks\n/receive - Pull latest Receive/ files\n/update - Update & restart server`,
                     chatId
                 );
             } else if (cmd === '/receive') {

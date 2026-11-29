@@ -1,4 +1,4 @@
 {
-  "version": "1.8.0",
-  "notes": "Auto-install Node.js if missing in SetUp.bat & Memora.exe, notify Telegram immediately on launch, and added termux-start.sh."
+  "version": "1.8.1",
+  "notes": "Persist Telegram Chat ID in Secert/chat-id.txt and validate approval message delivery."
 }
