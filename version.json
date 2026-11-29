@@ -1,4 +1,4 @@
 {
-  "version": "1.9.0",
-  "notes": "Restored Sign In & Sign Up on the main website with salted SHA-256 Web Crypto password hashing and secure random session tokens."
+  "version": "1.9.1",
+  "notes": "Fix duplicate /update polling and ensure clean server restart in Termux."
 }

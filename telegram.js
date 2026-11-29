@@ -8,6 +8,7 @@ const CHAT_ID_FILE = path.join(__dirname, 'Secert', 'chat-id.txt');
 const UPDATED_FLAG_FILE = path.join(__dirname, 'Secert', 'just-updated.txt');
 let cachedChatId = process.env.TELEGRAM_CHAT_ID || (fs.existsSync(CHAT_ID_FILE) ? fs.readFileSync(CHAT_ID_FILE, 'utf8').trim() : '');
 let lastUpdateOffset = 0;
+let isPolling = false;
 const deviceApprovals = new Map();
 
 function saveChatId(id) {
@@ -107,7 +108,8 @@ function getDeviceApprovalStatus(requestId) {
 }
 
 async function handleBotCommands() {
-    if (!getBotToken()) return;
+    if (!getBotToken() || isPolling) return;
+    isPolling = true;
 
     try {
         const data = await tgRequest('getUpdates', {
@@ -212,6 +214,7 @@ async function handleBotCommands() {
                         fs.mkdirSync(path.dirname(UPDATED_FLAG_FILE), { recursive: true });
                         fs.writeFileSync(UPDATED_FLAG_FILE, `${chatId}|${ver || 'latest'}`, 'utf8');
                     } catch {}
+                    await tgRequest('getUpdates', { offset: lastUpdateOffset, timeout: 0 }).catch(() => {});
                     setTimeout(() => process.exit(42), 500);
                 } catch (err) {
                     await sendTelegramMessage(`Update failed: ${err.message}`, chatId);
@@ -237,6 +240,8 @@ async function handleBotCommands() {
         }
     } catch {
         // Ignore transient network errors during polling
+    } finally {
+        isPolling = false;
     }
 }
 

@@ -1,5 +1,4 @@
 #!/bin/bash
-set -e
 
 echo "=== Memora Termux Bot & Server Mode ==="
 pkg update && pkg upgrade -y
@@ -24,5 +23,15 @@ cd ~/memora
 npm install
 termux-wake-lock
 
-(while true; do node server.js; [ $? -eq 42 ] || break; sleep 1; done) &
+(
+    while true; do
+        node server.js
+        CODE=$?
+        if [ "$CODE" -ne 42 ]; then
+            break
+        fi
+        sleep 2
+    done
+) &
+
 cloudflared tunnel --url http://localhost:3000
