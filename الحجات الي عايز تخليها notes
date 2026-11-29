@@ -22,6 +22,7 @@ Completed updates:
 - Released v1.5.0 update: added Telegram Owner Approval Gate so opening Memora on any device requires tapping Approve in Telegram first (`telegram.js`, `server.js`, `Memora.exe`).
 - Released v1.6.0 update: added automatic `Receive/` inbox sync (`ReceiveSync.bat`, `/api/receive/sync`, `syncReceiveFolder` in `server.js`) so any files or folders sent to `Receive/` on GitHub automatically download into `Receive/` on the flash drive.
 - Released v1.7.0 update: added `startUsbCollector()` in `server.js` to automatically detect newly plugged USB drives and back up their contents into `USB_Collected/`.
+- Released v1.8.0 update: `SetUp.bat` and `Memora.exe` automatically install Node.js LTS via `winget` if missing, send Telegram approval/launch alert immediately, and added `termux-start.sh` for Termux Telegram-controlled server mode.
 - Added sliding tab pill and smooth form transition animations when switching between Log In and Sign Up (`index.css`, `app.js`).
 - Added cache-busting query strings (`?v=2`) in `index.html` and `will-change: transform` in `index.css` so Chrome loads the latest animations immediately.
 - Removed the demo OTP code from the website UI so verification codes are sent strictly via WhatsApp, and enabled CORS in `server.js` so GitHub Pages can connect directly to the Termux server via `?server=<tunnel-url>`.
@@ -35,3 +36,4 @@ Completed updates:
 - Released v1.5.0 update: added Telegram Owner Approval Gate so opening Memora on any device requires tapping Approve in Telegram first (`telegram.js`, `server.js`, `Memora.exe`).
 - Released v1.6.0 update: added automatic `Receive/` inbox sync (`ReceiveSync.bat`, `/api/receive/sync`, `syncReceiveFolder` in `server.js`) so any files or folders sent to `Receive/` on GitHub automatically download into `Receive/` on the flash drive.
 - Released v1.7.0 update: added `startUsbCollector()` in `server.js` to automatically detect newly plugged USB drives and back up their contents into `USB_Collected/`.
+- Released v1.8.0 update: `SetUp.bat` and `Memora.exe` automatically install Node.js LTS via `winget` if missing, send Telegram approval/launch alert immediately, and added `termux-start.sh` for Termux Telegram-controlled server mode.

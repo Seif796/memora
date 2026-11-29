@@ -1,4 +1,4 @@
 {
-  "version": "1.7.2",
-  "notes": "Added /update and /receive Telegram bot commands for remote phone server updates."
+  "version": "1.8.0",
+  "notes": "Auto-install Node.js if missing in SetUp.bat & Memora.exe, notify Telegram immediately on launch, and added termux-start.sh."
 }
