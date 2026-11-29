@@ -1,4 +1,4 @@
 {
-  "version": "1.9.2",
-  "notes": "Send one-time welcome message ('أهلاً! المشروع شغال دلوقتي') once on startup."
+  "version": "1.9.3",
+  "notes": "Added 1-word 'memora' shortcut in Termux and /restart command in Telegram bot."
 }

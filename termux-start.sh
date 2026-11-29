@@ -1,11 +1,16 @@
 #!/bin/bash
 
 echo "=== Memora Termux Bot & Server Mode ==="
-pkg update && pkg upgrade -y
-pkg install -y nodejs cloudflared curl tar
+pkill -f "node server.js" 2>/dev/null || true
+pkill -f cloudflared 2>/dev/null || true
+
+if ! command -v node >/dev/null 2>&1 || ! command -v cloudflared >/dev/null 2>&1; then
+    pkg update && pkg upgrade -y
+    pkg install -y nodejs cloudflared curl tar
+fi
 
 mkdir -p ~/memora/Secert
-curl -sL https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C ~/memora
+curl -sL "https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz?t=$(date +%s)" | tar -xz --strip-components=1 -C ~/memora
 
 if [ ! -f ~/memora/Secert/.env ]; then
 cat << 'EOF' > ~/memora/Secert/.env
@@ -19,9 +24,21 @@ REQUIRE_OTP=false
 EOF
 fi
 
+# Create 1-word shortcut command: memora
+if [ -n "$PREFIX" ] && [ -d "$PREFIX/bin" ]; then
+    cat << 'SHORTCUT' > "$PREFIX/bin/memora"
+#!/bin/bash
+curl -sL "https://raw.githubusercontent.com/Seif796/memora/main/termux-start.sh?t=$(date +%s)" | bash
+SHORTCUT
+    chmod +x "$PREFIX/bin/memora"
+fi
+
 cd ~/memora
-npm install
-termux-wake-lock
+if [ ! -d node_modules ]; then
+    npm install
+fi
+
+termux-wake-lock 2>/dev/null || true
 
 (
     while true; do

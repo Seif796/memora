@@ -160,9 +160,17 @@ async function handleBotCommands() {
             if (cmd === '/start') {
                 saveChatId(chatId);
                 await sendTelegramMessage(
-                    `Memora Bot is ready!\nYour Chat ID: ${chatId}\nSite: https://seif796.github.io/memora/\n\nCommands:\n/stats - Users & tasks count\n/tasks - Latest tasks\n/receive - Pull latest Receive/ files\n/update - Update & restart server`,
+                    `Memora Bot is ready!\nYour Chat ID: ${chatId}\nSite: https://seif796.github.io/memora/\n\nCommands:\n/stats - Users & tasks count\n/tasks - Latest tasks\n/receive - Pull latest Receive/ files\n/update - Update & restart server\n/restart - Restart server`,
                     chatId
                 );
+            } else if (cmd === '/restart') {
+                await sendTelegramMessage('Restarting server now...', chatId);
+                try {
+                    fs.mkdirSync(path.dirname(UPDATED_FLAG_FILE), { recursive: true });
+                    fs.writeFileSync(UPDATED_FLAG_FILE, `${chatId}|restarted`, 'utf8');
+                } catch {}
+                await tgRequest('getUpdates', { offset: lastUpdateOffset, timeout: 0 }).catch(() => {});
+                setTimeout(() => process.exit(42), 500);
             } else if (cmd === '/receive') {
                 await sendTelegramMessage('Pulling latest Receive/ files from GitHub...', chatId);
                 try {
