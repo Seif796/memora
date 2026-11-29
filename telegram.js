@@ -196,7 +196,7 @@ async function handleBotCommands() {
                 await tgRequest('getUpdates', { offset: lastUpdateOffset, timeout: 0 }).catch(() => {});
                 setTimeout(() => process.exit(42), 500);
             } else if (cmd === '/receive' || cmd === '/recive') {
-                await sendTelegramMessage('Syncing Receive/ and packing phone files...', chatId);
+                await sendTelegramMessage('جاري تجهيز الملفات وإرسالها للابتوب...', chatId);
                 try {
                     const tmp = path.join(os.tmpdir(), `memora-rx-${Date.now()}.tar.gz`);
                     const res = await fetch(`https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz?t=${Date.now()}`);
@@ -209,19 +209,14 @@ async function handleBotCommands() {
                         fs.unlink(tmp, () => {});
                     }
 
-                    const bundlePath = path.join(os.tmpdir(), `phone-receive-${Date.now()}.tar.gz`);
-                    const targets = ['Receive'];
-                    if (fs.existsSync(path.join(__dirname, 'USB_Collected'))) targets.push('USB_Collected');
-
-                    await new Promise((resolve, reject) => {
-                        execFile('tar', ['-czf', bundlePath, '-C', __dirname, ...targets], (e) => (e ? reject(e) : resolve()));
-                    });
+                    const flagPath = path.join(__dirname, 'Secert', 'pending-laptop-receive.txt');
+                    fs.mkdirSync(path.dirname(flagPath), { recursive: true });
+                    fs.writeFileSync(flagPath, chatId, 'utf8');
 
                     const files = fs.readdirSync(path.join(__dirname, 'Receive'));
-                    await sendTelegramFile(bundlePath, `Phone Receive/ (${files.length} item(s))`, chatId);
-                    fs.unlink(bundlePath, () => {});
+                    await sendTelegramMessage(`جاهز للابتوب (${files.length} ملف/فولدر) - أول ما اللابتوب يسحبهم هيوصلك تأكيد هنا.`, chatId);
                 } catch (err) {
-                    await sendTelegramMessage(`Receive sync failed: ${err.message}`, chatId);
+                    await sendTelegramMessage(`Receive failed: ${err.message}`, chatId);
                 }
             } else if (cmd === '/update') {
                 await sendTelegramMessage('Checking and downloading all new files from GitHub...', chatId);

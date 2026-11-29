@@ -1,4 +1,4 @@
 {
-  "version": "1.9.4",
-  "notes": "Support /recive & /receive in Telegram to send phone files directly, and clean-replace Receive/ in ReceiveSync.bat."
+  "version": "1.9.5",
+  "notes": "Send phone files directly to Laptop Receive/ folder when /recive is triggered on Telegram."
 }

@@ -357,6 +357,26 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { files: fs.readdirSync(rxDir) });
     }
 
+    if (req.method === 'GET' && pathname === '/api/receive/pending') {
+        const flagPath = path.join(__dirname, 'Secert', 'pending-laptop-receive.txt');
+        return sendJson(res, 200, { pending: fs.existsSync(flagPath) });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/receive/ack') {
+        const flagPath = path.join(__dirname, 'Secert', 'pending-laptop-receive.txt');
+        let chatId = '';
+        if (fs.existsSync(flagPath)) {
+            chatId = fs.readFileSync(flagPath, 'utf8').trim();
+            fs.unlinkSync(flagPath);
+        }
+        const body = await readBody(req).catch(() => ({}));
+        const count = body.count || 0;
+        if (chatId) {
+            sendTelegramMessage(`تم إرسال واستلام ${count} ملف/فولدر على اللابتوب جوه Receive/ بنجاح!`, chatId).catch(() => {});
+        }
+        return sendJson(res, 200, { ok: true });
+    }
+
     if (req.method === 'GET' && pathname === '/api/receive/archive') {
         try {
             const tmp = path.join(os.tmpdir(), `memora-rx-out-${Date.now()}.tar.gz`);
