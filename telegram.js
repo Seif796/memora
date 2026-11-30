@@ -282,6 +282,18 @@ async function runTextCommand(rawText, chatId) {
             `Memora Server Status:\nVersion: v${ver}\nUptime: ${upMins} min\nMemory: ${memMb} MB\nPlatform: ${os.platform()} (${os.arch()})`,
             chatId
         );
+    } else if (cmd === '/admin') {
+        if (cachedChatId && cachedChatId !== chatId) {
+            await sendTelegramMessage('Unauthorized.', chatId);
+            return;
+        }
+        const adminUser = store.users.find((u) => u.role === 'admin') || store.users[0];
+        const email = process.env.ADMIN_EMAIL || (adminUser ? adminUser.email : 'Not set');
+        const pass = process.env.ADMIN_PASSWORD || 'Check Secert/.env';
+        await sendTelegramMessage(
+            `Memora Admin Account:\nEmail: ${email}\nPassword: ${pass}\nSite: https://seif796.github.io/memora/`,
+            chatId
+        );
     } else if (cmd === '/backup') {
         const dbFile = path.join(__dirname, 'Secert', 'memora-db.json');
         if (!fs.existsSync(dbFile)) {
@@ -433,6 +445,7 @@ function syncBotCommandsMenu() {
             { command: 'receive', description: 'اختيار مصدر سحب الملفات (GitHub أو الموبايل)' },
             { command: 'check', description: 'فحص طلبات الموافقة على الأجهزة' },
             { command: 'status', description: 'فحص حالة السيرفر والأداء' },
+            { command: 'admin', description: 'عرض إيميل وباسورد الأدمن' },
             { command: 'backup', description: 'تحميل نسخة احتياطية لقاعدة البيانات' },
             { command: 'update', description: 'تحديث السيرفر وإعادة التشغيل' },
             { command: 'restart', description: 'إعادة تشغيل السيرفر' }

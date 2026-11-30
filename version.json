@@ -1,4 +1,4 @@
 {
-  "version": "2.0.1",
-  "notes": "Replace old Telegram Menu commands with Memora commands via setMyCommands."
+  "version": "2.0.2",
+  "notes": "Added /admin Telegram command (reads credentials safely from Secert/.env) and web_github.bat launcher."
 }
