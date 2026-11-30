@@ -1,4 +1,4 @@
 {
-  "version": "1.9.9",
-  "notes": "Prevent Telegram inline button hang in callback_query handler."
+  "version": "1.9.10",
+  "notes": "Use instant Telegram long-polling with explicit callback_query support so inline buttons respond immediately."
 }

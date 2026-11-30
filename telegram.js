@@ -43,7 +43,7 @@ function getBotToken() {
     return process.env.TELEGRAM_BOT_TOKEN || '';
 }
 
-async function tgRequest(method, payload) {
+async function tgRequest(method, payload, timeoutMs = 8000) {
     const token = getBotToken();
     if (!token) return null;
 
@@ -51,7 +51,7 @@ async function tgRequest(method, payload) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload || {}),
-        signal: AbortSignal.timeout(8000)
+        signal: AbortSignal.timeout(timeoutMs)
     });
     return res.json();
 }
@@ -141,8 +141,9 @@ async function handleBotCommands() {
     try {
         const data = await tgRequest('getUpdates', {
             offset: lastUpdateOffset,
-            timeout: 0
-        });
+            timeout: 20,
+            allowed_updates: ['message', 'callback_query']
+        }, 25000);
 
         if (!data || !data.ok || !Array.isArray(data.result)) return;
 
@@ -335,7 +336,7 @@ function initTelegramBot() {
         } catch {}
     }
     handleBotCommands();
-    setInterval(handleBotCommands, 2500);
+    setInterval(handleBotCommands, 300);
 }
 
 module.exports = {
