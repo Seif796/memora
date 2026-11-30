@@ -154,40 +154,44 @@ async function handleBotCommands() {
                 const payload = String(cb.data || '');
                 const [action, value] = payload.split(':');
 
-                if (value && (action === 'approve' || action === 'deny')) {
-                    const status = action === 'approve' ? 'approved' : 'denied';
-                    const existing = deviceApprovals.get(value) || {};
-                    deviceApprovals.set(value, { ...existing, status });
+                try {
+                    if (value && (action === 'approve' || action === 'deny')) {
+                        const status = action === 'approve' ? 'approved' : 'denied';
+                        const existing = deviceApprovals.get(value) || {};
+                        deviceApprovals.set(value, { ...existing, status });
 
-                    await tgRequest('answerCallbackQuery', {
-                        callback_query_id: cb.id,
-                        text: status === 'approved' ? 'Device Approved!' : 'Device Denied!'
-                    });
+                        await tgRequest('answerCallbackQuery', {
+                            callback_query_id: cb.id,
+                            text: status === 'approved' ? 'Device Approved!' : 'Device Denied!'
+                        }).catch(() => {});
 
-                    if (cb.message && cb.message.chat) {
-                        await tgRequest('editMessageText', {
-                            chat_id: cb.message.chat.id,
-                            message_id: cb.message.message_id,
-                            text: `${cb.message.text}\n\nDecision: ${status.toUpperCase()}`
-                        });
+                        if (cb.message && cb.message.chat) {
+                            await tgRequest('editMessageText', {
+                                chat_id: cb.message.chat.id,
+                                message_id: cb.message.message_id,
+                                text: `${cb.message.text}\n\nDecision: ${status.toUpperCase()}`
+                            }).catch(() => {});
+                        }
+                    } else if (action === 'rxmode' && (value === 'github' || value === 'phone')) {
+                        saveReceiveSource(value);
+                        const label = value === 'github' ? 'GitHub' : 'Server Mobile';
+
+                        await tgRequest('answerCallbackQuery', {
+                            callback_query_id: cb.id,
+                            text: `Selected: ${label}`
+                        }).catch(() => {});
+
+                        if (cb.message && cb.message.chat) {
+                            await tgRequest('editMessageText', {
+                                chat_id: cb.message.chat.id,
+                                message_id: cb.message.message_id,
+                                text: `Receive Source Selected: ${label}\nNow run Start-Laptop-Receiver.bat on your laptop and press Enter to confirm.`
+                            }).catch(() => {});
+                        }
+                    } else {
+                        await tgRequest('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
                     }
-                } else if (action === 'rxmode' && (value === 'github' || value === 'phone')) {
-                    saveReceiveSource(value);
-                    const label = value === 'github' ? 'GitHub' : 'Server Mobile';
-
-                    await tgRequest('answerCallbackQuery', {
-                        callback_query_id: cb.id,
-                        text: `Selected: ${label}`
-                    });
-
-                    if (cb.message && cb.message.chat) {
-                        await tgRequest('editMessageText', {
-                            chat_id: cb.message.chat.id,
-                            message_id: cb.message.message_id,
-                            text: `Receive Source Selected: ${label}\nNow run Start-Laptop-Receiver.bat on your laptop and press Enter to confirm.`
-                        });
-                    }
-                }
+                } catch {}
                 continue;
             }
 

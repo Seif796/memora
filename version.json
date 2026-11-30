@@ -1,4 +1,4 @@
 {
-  "version": "1.9.8",
-  "notes": "Force IPv4-first DNS and add 8s fetch timeout in Telegram bot so it connects fast without hanging."
+  "version": "1.9.9",
+  "notes": "Prevent Telegram inline button hang in callback_query handler."
 }
