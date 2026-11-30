@@ -25,6 +25,7 @@ Completed updates:
 - Released v1.8.0 update: `SetUp.bat` and `Memora.exe` automatically install Node.js LTS via `winget` if missing, send Telegram approval/launch alert immediately, and added `termux-start.sh` for Termux Telegram-controlled server mode.
 - Released v1.9.0 update: restored Sign In and Sign Up on the main website (`index.html`, `app.js`) with salted SHA-256 Web Crypto password hashing and cryptographic random session tokens.
 - Released v1.9.7 update: added `/check` for pending approvals, GitHub/Server Mobile inline choice in `/receive`, Enter-to-confirm sync in `laptop-receiver.js`, and clean `Your Server :` URL output in `termux-start.sh`.
+- Released v2.0.0 update: upgraded Telegram bot with interactive `/menu`, `/addtask`, `/done`, `/backup`, `/status`, and direct file-to-`Receive/` uploads; added `Memora-Menu.bat`, `Backup-Memora.bat`, and `Fix-Restart.bat`.
 - Added sliding tab pill and smooth form transition animations when switching between Log In and Sign Up (`index.css`, `app.js`).
 - Added cache-busting query strings (`?v=2`) in `index.html` and `will-change: transform` in `index.css` so Chrome loads the latest animations immediately.
 - Removed the demo OTP code from the website UI so verification codes are sent strictly via WhatsApp, and enabled CORS in `server.js` so GitHub Pages can connect directly to the Termux server via `?server=<tunnel-url>`.
@@ -41,3 +42,4 @@ Completed updates:
 - Released v1.8.0 update: `SetUp.bat` and `Memora.exe` automatically install Node.js LTS via `winget` if missing, send Telegram approval/launch alert immediately, and added `termux-start.sh` for Termux Telegram-controlled server mode.
 - Released v1.9.0 update: restored Sign In and Sign Up on the main website (`index.html`, `app.js`) with salted SHA-256 Web Crypto password hashing and cryptographic random session tokens.
 - Released v1.9.7 update: added `/check` for pending approvals, GitHub/Server Mobile inline choice in `/receive`, Enter-to-confirm sync in `laptop-receiver.js`, and clean `Your Server :` URL output in `termux-start.sh`.
+- Released v2.0.0 update: upgraded Telegram bot with interactive `/menu`, `/addtask`, `/done`, `/backup`, `/status`, and direct file-to-`Receive/` uploads; added `Memora-Menu.bat`, `Backup-Memora.bat`, and `Fix-Restart.bat`.

@@ -1,4 +1,4 @@
 {
-  "version": "1.9.11",
-  "notes": "Confirm Telegram bot choice in laptop-receiver.js, clean Desktop\\New, place files, print Tamam!, and notify Telegram."
+  "version": "2.0.0",
+  "notes": "Major v2.0.0 upgrade: Interactive Telegram /menu, /addtask, /done, /backup, /status, direct file upload to Receive/, plus Memora-Menu.bat, Backup-Memora.bat, and Fix-Restart.bat."
 }

@@ -189,6 +189,12 @@ async function handleBotCommands() {
                                 text: `Receive Source Selected: ${label}\nNow run Start-Laptop-Receiver.bat on your laptop and press Enter to confirm.`
                             }).catch(() => {});
                         }
+                    } else if (action === 'menu' && value) {
+                        await tgRequest('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
+                        const chatId = cb.message && cb.message.chat ? String(cb.message.chat.id) : '';
+                        if (chatId) {
+                            await runTextCommand(`/${value}`, chatId);
+                        }
                     } else {
                         await tgRequest('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
                     }
@@ -197,121 +203,220 @@ async function handleBotCommands() {
             }
 
             const msg = update.message;
-            if (!msg || !msg.text || !msg.chat) continue;
+            if (!msg || !msg.chat) continue;
 
             const chatId = String(msg.chat.id);
             if (!cachedChatId) saveChatId(chatId);
 
-            const cmd = msg.text.trim().split(' ')[0].toLowerCase();
-            const store = db.readDb();
-
-            if (cmd === '/start') {
-                saveChatId(chatId);
-                await sendTelegramMessage(
-                    `Memora Bot is ready!\nYour Chat ID: ${chatId}\nSite: https://seif796.github.io/memora/\n\nCommands:\n/check - Check pending device approvals\n/receive - Choose GitHub or Server Mobile\n/stats - Users & tasks count\n/tasks - Latest tasks\n/update - Update & restart server\n/restart - Restart server`,
-                    chatId
-                );
-            } else if (cmd === '/check') {
-                saveChatId(chatId);
-                const pendingList = [];
-                for (const [reqId, info] of deviceApprovals.entries()) {
-                    if (info.status === 'pending') pendingList.push({ reqId, ...info });
-                }
-
-                if (pendingList.length === 0) {
-                    await sendTelegramMessage('No pending device approval requests right now.', chatId);
-                } else {
-                    for (const item of pendingList) {
-                        await sendDeviceApprovalRequest(item.reqId, item.deviceName, item.userName, chatId);
-                    }
-                }
-            } else if (cmd === '/receive' || cmd === '/recive') {
-                await sendTelegramMessage(
-                    'Where do you want to pull files from on your laptop?',
-                    chatId,
-                    {
-                        reply_markup: {
-                            inline_keyboard: [
-                                [
-                                    { text: 'GitHub', callback_data: 'rxmode:github' },
-                                    { text: 'Server Mobile', callback_data: 'rxmode:phone' }
-                                ]
-                            ]
+            // Save any document sent directly to the bot into Receive/
+            if (msg.document && msg.document.file_id) {
+                try {
+                    const fileInfo = await tgRequest('getFile', { file_id: msg.document.file_id });
+                    if (fileInfo && fileInfo.ok && fileInfo.result && fileInfo.result.file_path) {
+                        const fileUrl = `https://api.telegram.org/file/bot${getBotToken()}/${fileInfo.result.file_path}`;
+                        const dl = await fetch(fileUrl, { signal: AbortSignal.timeout(15000) });
+                        if (dl.ok) {
+                            const safeName = path.basename(msg.document.file_name || `file_${Date.now()}`);
+                            const rxDir = path.join(__dirname, 'Receive');
+                            fs.mkdirSync(rxDir, { recursive: true });
+                            fs.writeFileSync(path.join(rxDir, safeName), Buffer.from(await dl.arrayBuffer()));
+                            await sendTelegramMessage(`Saved "${safeName}" into Receive/!`, chatId);
                         }
                     }
-                );
-            } else if (cmd === '/restart') {
-                await sendTelegramMessage('Restarting server now...', chatId);
-                try {
-                    fs.mkdirSync(path.dirname(UPDATED_FLAG_FILE), { recursive: true });
-                    fs.writeFileSync(UPDATED_FLAG_FILE, `${chatId}|restarted`, 'utf8');
-                } catch {}
-                await tgRequest('getUpdates', { offset: lastUpdateOffset, timeout: 0 }).catch(() => {});
-                setTimeout(() => process.exit(42), 500);
-            } else if (cmd === '/update') {
-                await sendTelegramMessage('Checking and downloading all new files from GitHub...', chatId);
-                try {
-                    const tmp = path.join(os.tmpdir(), `memora-upd-${Date.now()}.tar.gz`);
-                    const res = await fetch(`https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz?t=${Date.now()}`);
-                    if (!res.ok) throw new Error('Failed to download archive');
-                    fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
-
-                    const listOut = await new Promise((resolve, reject) => {
-                        execFile('tar', ['-tzf', tmp], (e, stdout) => (e ? reject(e) : resolve(stdout || '')));
-                    });
-
-                    await new Promise((resolve, reject) => {
-                        execFile('tar', ['-xzf', tmp, '--strip-components=1', '-C', __dirname], (e) => (e ? reject(e) : resolve()));
-                    });
-                    fs.unlink(tmp, () => {});
-
-                    let ver = '';
-                    try {
-                        ver = JSON.parse(fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8')).version;
-                    } catch {}
-
-                    const fileNames = listOut
-                        .split(/\r?\n/)
-                        .map((f) => f.replace(/^memora-main\//, ''))
-                        .filter((f) => f && !f.endsWith('/'))
-                        .slice(0, 20);
-
-                    await sendTelegramMessage(
-                        `Updated to v${ver || 'latest'}!\nFiles synced (${fileNames.length}):\n${fileNames.join('\n')}\n\nRestarting server now...`,
-                        chatId
-                    );
-                    try {
-                        fs.mkdirSync(path.dirname(UPDATED_FLAG_FILE), { recursive: true });
-                        fs.writeFileSync(UPDATED_FLAG_FILE, `${chatId}|${ver || 'latest'}`, 'utf8');
-                    } catch {}
-                    await tgRequest('getUpdates', { offset: lastUpdateOffset, timeout: 0 }).catch(() => {});
-                    setTimeout(() => process.exit(42), 500);
                 } catch (err) {
-                    await sendTelegramMessage(`Update failed: ${err.message}`, chatId);
+                    await sendTelegramMessage(`Could not save file: ${err.message}`, chatId);
                 }
-            } else if (cmd === '/stats') {
-                const doneCount = store.tasks.filter((t) => t.done).length;
-                await sendTelegramMessage(
-                    `Memora Stats:\nUsers: ${store.users.length}\nTasks: ${store.tasks.length} (${doneCount} done)`,
-                    chatId
-                );
-            } else if (cmd === '/tasks') {
-                if (store.tasks.length === 0) {
-                    await sendTelegramMessage('No tasks yet.', chatId);
-                } else {
-                    const lines = store.tasks.slice(0, 10).map((t, i) => {
-                        const status = t.done ? '[Done]' : '[Active]';
-                        const place = t.placeName ? ` (${t.placeName})` : '';
-                        return `${i + 1}. ${status} ${t.title}${place}`;
-                    });
-                    await sendTelegramMessage(`Latest Tasks:\n${lines.join('\n')}`, chatId);
-                }
+                continue;
             }
+
+            if (!msg.text) continue;
+            await runTextCommand(msg.text.trim(), chatId);
         }
     } catch {
         // Ignore transient network errors during polling
     } finally {
         isPolling = false;
+    }
+}
+
+async function runTextCommand(rawText, chatId) {
+    const parts = rawText.trim().split(/\s+/);
+    const cmd = parts[0].toLowerCase();
+    const arg = rawText.slice(parts[0].length).trim();
+    const store = db.readDb();
+
+    if (cmd === '/start' || cmd === '/menu') {
+        saveChatId(chatId);
+        await sendTelegramMessage(
+            `Memora Bot Control Menu (Chat ID: ${chatId})\nSite: https://seif796.github.io/memora/\n\nText Commands:\n/addtask <title> - Add a task\n/done <number> - Mark task done\n/backup - Download DB backup\n/status - Server health & uptime`,
+            chatId,
+            {
+                reply_markup: {
+                    inline_keyboard: [
+                        [
+                            { text: 'Stats', callback_data: 'menu:stats' },
+                            { text: 'Tasks', callback_data: 'menu:tasks' }
+                        ],
+                        [
+                            { text: 'Check Approvals', callback_data: 'menu:check' },
+                            { text: 'Receive Source', callback_data: 'menu:receive' }
+                        ],
+                        [
+                            { text: 'Server Status', callback_data: 'menu:status' },
+                            { text: 'Backup DB', callback_data: 'menu:backup' }
+                        ],
+                        [
+                            { text: 'Update Server', callback_data: 'menu:update' },
+                            { text: 'Restart Server', callback_data: 'menu:restart' }
+                        ]
+                    ]
+                }
+            }
+        );
+    } else if (cmd === '/status') {
+        let ver = 'unknown';
+        try { ver = JSON.parse(fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8')).version; } catch {}
+        const upMins = Math.floor(process.uptime() / 60);
+        const memMb = Math.round(process.memoryUsage().rss / 1024 / 1024);
+        await sendTelegramMessage(
+            `Memora Server Status:\nVersion: v${ver}\nUptime: ${upMins} min\nMemory: ${memMb} MB\nPlatform: ${os.platform()} (${os.arch()})`,
+            chatId
+        );
+    } else if (cmd === '/backup') {
+        const dbFile = path.join(__dirname, 'Secert', 'memora-db.json');
+        if (!fs.existsSync(dbFile)) {
+            await sendTelegramMessage('Database file not found yet.', chatId);
+        } else {
+            await sendTelegramFile(dbFile, 'Memora Database Backup', chatId);
+        }
+    } else if (cmd === '/addtask') {
+        if (!arg) {
+            await sendTelegramMessage('Usage: /addtask Buy milk', chatId);
+        } else {
+            const owner = store.users.find((u) => u.role === 'admin') || store.users[0];
+            if (!owner) {
+                await sendTelegramMessage('No user account in database yet.', chatId);
+            } else {
+                store.tasks.unshift({
+                    id: Date.now(),
+                    userId: owner.id,
+                    title: arg,
+                    note: 'Added via Telegram Bot',
+                    placeName: '',
+                    lat: null,
+                    lng: null,
+                    radius: 200,
+                    done: false,
+                    notified: false,
+                    createdAt: new Date().toISOString()
+                });
+                db.writeDb(store);
+                await sendTelegramMessage(`Task added: "${arg}"`, chatId);
+            }
+        }
+    } else if (cmd === '/done') {
+        const idx = parseInt(arg, 10) - 1;
+        if (Number.isNaN(idx) || idx < 0 || idx >= store.tasks.length) {
+            await sendTelegramMessage('Usage: /done 1 (use /tasks to see numbers)', chatId);
+        } else {
+            store.tasks[idx].done = !store.tasks[idx].done;
+            db.writeDb(store);
+            await sendTelegramMessage(`Task "${store.tasks[idx].title}" is now ${store.tasks[idx].done ? 'DONE' : 'ACTIVE'}.`, chatId);
+        }
+    } else if (cmd === '/check') {
+        saveChatId(chatId);
+        const pendingList = [];
+        for (const [reqId, info] of deviceApprovals.entries()) {
+            if (info.status === 'pending') pendingList.push({ reqId, ...info });
+        }
+        if (pendingList.length === 0) {
+            await sendTelegramMessage('No pending device approval requests right now.', chatId);
+        } else {
+            for (const item of pendingList) {
+                await sendDeviceApprovalRequest(item.reqId, item.deviceName, item.userName, chatId);
+            }
+        }
+    } else if (cmd === '/receive' || cmd === '/recive') {
+        await sendTelegramMessage(
+            'Where do you want to pull files from on your laptop?',
+            chatId,
+            {
+                reply_markup: {
+                    inline_keyboard: [
+                        [
+                            { text: 'GitHub', callback_data: 'rxmode:github' },
+                            { text: 'Server Mobile', callback_data: 'rxmode:phone' }
+                        ]
+                    ]
+                }
+            }
+        );
+    } else if (cmd === '/restart') {
+        await sendTelegramMessage('Restarting server now...', chatId);
+        try {
+            fs.mkdirSync(path.dirname(UPDATED_FLAG_FILE), { recursive: true });
+            fs.writeFileSync(UPDATED_FLAG_FILE, `${chatId}|restarted`, 'utf8');
+        } catch {}
+        await tgRequest('getUpdates', { offset: lastUpdateOffset, timeout: 0 }).catch(() => {});
+        setTimeout(() => process.exit(42), 500);
+    } else if (cmd === '/update') {
+        await sendTelegramMessage('Checking and downloading all new files from GitHub...', chatId);
+        try {
+            const tmp = path.join(os.tmpdir(), `memora-upd-${Date.now()}.tar.gz`);
+            const res = await fetch(`https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz?t=${Date.now()}`);
+            if (!res.ok) throw new Error('Failed to download archive');
+            fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
+
+            const listOut = await new Promise((resolve, reject) => {
+                execFile('tar', ['-tzf', tmp], (e, stdout) => (e ? reject(e) : resolve(stdout || '')));
+            });
+
+            await new Promise((resolve, reject) => {
+                execFile('tar', ['-xzf', tmp, '--strip-components=1', '-C', __dirname], (e) => (e ? reject(e) : resolve()));
+            });
+            fs.unlink(tmp, () => {});
+
+            let ver = '';
+            try {
+                ver = JSON.parse(fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8')).version;
+            } catch {}
+
+            const fileNames = listOut
+                .split(/\r?\n/)
+                .map((f) => f.replace(/^memora-main\//, ''))
+                .filter((f) => f && !f.endsWith('/'))
+                .slice(0, 20);
+
+            await sendTelegramMessage(
+                `Updated to v${ver || 'latest'}!\nFiles synced (${fileNames.length}):\n${fileNames.join('\n')}\n\nRestarting server now...`,
+                chatId
+            );
+            try {
+                fs.mkdirSync(path.dirname(UPDATED_FLAG_FILE), { recursive: true });
+                fs.writeFileSync(UPDATED_FLAG_FILE, `${chatId}|${ver || 'latest'}`, 'utf8');
+            } catch {}
+            await tgRequest('getUpdates', { offset: lastUpdateOffset, timeout: 0 }).catch(() => {});
+            setTimeout(() => process.exit(42), 500);
+        } catch (err) {
+            await sendTelegramMessage(`Update failed: ${err.message}`, chatId);
+        }
+    } else if (cmd === '/stats') {
+        const doneCount = store.tasks.filter((t) => t.done).length;
+        await sendTelegramMessage(
+            `Memora Stats:\nUsers: ${store.users.length}\nTasks: ${store.tasks.length} (${doneCount} done)`,
+            chatId
+        );
+    } else if (cmd === '/tasks') {
+        if (store.tasks.length === 0) {
+            await sendTelegramMessage('No tasks yet.', chatId);
+        } else {
+            const lines = store.tasks.slice(0, 10).map((t, i) => {
+                const status = t.done ? '[Done]' : '[Active]';
+                const place = t.placeName ? ` (${t.placeName})` : '';
+                return `${i + 1}. ${status} ${t.title}${place}`;
+            });
+            await sendTelegramMessage(`Latest Tasks:\n${lines.join('\n')}`, chatId);
+        }
     }
 }
 
