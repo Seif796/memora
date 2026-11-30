@@ -1,4 +1,4 @@
 {
-  "version": "2.0.0",
-  "notes": "Major v2.0.0 upgrade: Interactive Telegram /menu, /addtask, /done, /backup, /status, direct file upload to Receive/, plus Memora-Menu.bat, Backup-Memora.bat, and Fix-Restart.bat."
+  "version": "2.0.1",
+  "notes": "Replace old Telegram Menu commands with Memora commands via setMyCommands."
 }

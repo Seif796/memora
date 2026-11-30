@@ -420,9 +420,30 @@ async function runTextCommand(rawText, chatId) {
     }
 }
 
+function syncBotCommandsMenu() {
+    if (!getBotToken()) return;
+    tgRequest('setMyCommands', {
+        commands: [
+            { command: 'start', description: 'فتح لوحة التحكم والأزرار التفاعلية' },
+            { command: 'menu', description: 'عرض قائمة التحكم السريعة' },
+            { command: 'stats', description: 'عرض عدد المستخدمين والمهام' },
+            { command: 'tasks', description: 'عرض آخر المهام' },
+            { command: 'addtask', description: 'إضافة مهمة جديدة (مثال: /addtask شراء طلبات)' },
+            { command: 'done', description: 'إنهاء أو تفعيل مهمة (مثال: /done 1)' },
+            { command: 'receive', description: 'اختيار مصدر سحب الملفات (GitHub أو الموبايل)' },
+            { command: 'check', description: 'فحص طلبات الموافقة على الأجهزة' },
+            { command: 'status', description: 'فحص حالة السيرفر والأداء' },
+            { command: 'backup', description: 'تحميل نسخة احتياطية لقاعدة البيانات' },
+            { command: 'update', description: 'تحديث السيرفر وإعادة التشغيل' },
+            { command: 'restart', description: 'إعادة تشغيل السيرفر' }
+        ]
+    }).catch(() => {});
+}
+
 function initTelegramBot() {
     if (!getBotToken()) return;
     console.log('[Telegram] Bot polling started.');
+    syncBotCommandsMenu();
     if (fs.existsSync(UPDATED_FLAG_FILE)) {
         try {
             const raw = fs.readFileSync(UPDATED_FLAG_FILE, 'utf8').trim();
