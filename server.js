@@ -332,6 +332,26 @@ const server = http.createServer(async (req, res) => {
             const body = await readBody(req);
             const deviceName = String(body.deviceName || 'Unknown PC').trim();
             const userName = String(body.userName || 'Unknown User').trim();
+
+            const phoneUrlFile = path.join(__dirname, 'Secert', 'phone-url.txt');
+            if (!body.direct && fs.existsSync(phoneUrlFile)) {
+                const phoneUrl = fs.readFileSync(phoneUrlFile, 'utf8').trim().replace(/\/+$/, '');
+                if (phoneUrl) {
+                    try {
+                        const fwd = await fetch(`${phoneUrl}/api/device/request-approval`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ deviceName, userName, direct: true }),
+                            signal: AbortSignal.timeout(4000)
+                        });
+                        if (fwd.ok) {
+                            const fwdData = await fwd.json();
+                            return sendJson(res, 200, { ...fwdData, via: phoneUrl });
+                        }
+                    } catch {}
+                }
+            }
+
             const requestId = crypto.randomBytes(8).toString('hex');
             await sendDeviceApprovalRequest(requestId, deviceName, userName);
             return sendJson(res, 200, { requestId, status: 'pending' });
@@ -342,6 +362,15 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/device/status') {
         const requestId = url.searchParams.get('id') || '';
+        const via = url.searchParams.get('via') || '';
+        if (via) {
+            try {
+                const fwd = await fetch(`${via}/api/device/status?id=${encodeURIComponent(requestId)}`, {
+                    signal: AbortSignal.timeout(4000)
+                });
+                if (fwd.ok) return sendJson(res, 200, await fwd.json());
+            } catch {}
+        }
         return sendJson(res, 200, { status: getDeviceApprovalStatus(requestId) });
     }
 

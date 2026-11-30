@@ -1,4 +1,4 @@
 {
-  "version": "2.0.2",
-  "notes": "Added /admin Telegram command (reads credentials safely from Secert/.env) and web_github.bat launcher."
+  "version": "2.0.3",
+  "notes": "Route device approval through active Phone Server when available so Approve unlocks Memora.exe immediately."
 }
