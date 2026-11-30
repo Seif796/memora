@@ -378,9 +378,12 @@ const server = http.createServer(async (req, res) => {
         }
         const body = await readBody(req).catch(() => ({}));
         const count = body.count || 0;
-        if (chatId) {
-            sendTelegramMessage(`تم إرسال واستلام ${count} ملف/فولدر على اللابتوب جوه Receive/ بنجاح!`, chatId).catch(() => {});
-        }
+        const source = body.source || 'GitHub';
+        const target = body.target || 'Desktop\\New';
+        sendTelegramMessage(
+            `تمام! تم مسح القديم وتحميل ${count} ملف/فولدر من ${source} في ${target} على اللابتوب بنجاح.`,
+            chatId || null
+        ).catch(() => {});
         return sendJson(res, 200, { ok: true });
     }
 

@@ -25,7 +25,7 @@ function ask(question) {
 }
 
 async function downloadFromGitHub(destDir) {
-    console.log('Downloading latest files from GitHub into Desktop\\New...');
+    console.log('Clearing Desktop\\New and downloading all files from GitHub...');
     fs.rmSync(destDir, { recursive: true, force: true });
     fs.mkdirSync(destDir, { recursive: true });
 
@@ -38,12 +38,11 @@ async function downloadFromGitHub(destDir) {
     execFileSync('tar', ['-xzf', tmp, '--strip-components=1', '-C', destDir]);
     fs.unlinkSync(tmp);
 
-    const items = fs.readdirSync(destDir);
-    console.log(`Done! Placed ${items.length} item(s) in: ${destDir}`);
+    return fs.readdirSync(destDir).length;
 }
 
 async function downloadFromPhone(destDir, phoneUrl) {
-    console.log(`Downloading files from Server Mobile (${phoneUrl}) into Desktop\\New...`);
+    console.log(`Clearing Desktop\\New and downloading all files from Server Mobile (${phoneUrl})...`);
     fs.rmSync(destDir, { recursive: true, force: true });
     fs.mkdirSync(destDir, { recursive: true });
 
@@ -55,8 +54,7 @@ async function downloadFromPhone(destDir, phoneUrl) {
     execFileSync('tar', ['-xzf', tmp, '-C', destDir]);
     fs.unlinkSync(tmp);
 
-    const items = fs.readdirSync(destDir);
-    console.log(`Done! Placed ${items.length} item(s) in: ${destDir}`);
+    return fs.readdirSync(destDir).length;
 }
 
 async function main() {
@@ -67,10 +65,19 @@ async function main() {
         savedPhoneUrl = fs.readFileSync(PHONE_URL_FILE, 'utf8').trim().replace(/\/+$/, '');
     }
 
+    if (!savedPhoneUrl) {
+        const entered = await ask('Enter Your Server URL from Termux (or press Enter to skip): ');
+        if (entered) {
+            savedPhoneUrl = entered.replace(/\/+$/, '');
+            fs.mkdirSync(path.dirname(PHONE_URL_FILE), { recursive: true });
+            fs.writeFileSync(PHONE_URL_FILE, savedPhoneUrl, 'utf8');
+        }
+    }
+
     let botChoice = '';
     if (savedPhoneUrl) {
         try {
-            const res = await fetch(`${savedPhoneUrl}/api/receive/source`);
+            const res = await fetch(`${savedPhoneUrl}/api/receive/source`, { signal: AbortSignal.timeout(5000) });
             if (res.ok) {
                 const data = await res.json();
                 botChoice = data.source || '';
@@ -78,38 +85,41 @@ async function main() {
         } catch {}
     }
 
+    let finalChoice = 'github';
     if (botChoice === 'github' || botChoice === 'phone') {
-        const label = botChoice === 'github' ? 'GitHub (1)' : 'Server Mobile (2)';
-        console.log(`Telegram Bot selection: ${label}`);
-        const confirm = await ask(`Press Enter to confirm [${label}], or type 1 (GitHub) / 2 (Server Mobile): `);
-        const finalChoice = confirm === '1' ? 'github' : confirm === '2' ? 'phone' : botChoice;
-
-        if (finalChoice === 'phone') {
-            await downloadFromPhone(destDir, savedPhoneUrl);
-        } else {
-            await downloadFromGitHub(destDir);
-        }
-        return;
+        const label = botChoice === 'github' ? 'GitHub' : 'Server Mobile';
+        console.log(`You selected in Telegram Bot: ${label}`);
+        const confirm = await ask(`You chose ${label}, right? Press Enter to confirm (or type 1=GitHub / 2=Server Mobile): `);
+        finalChoice = confirm === '1' ? 'github' : confirm === '2' ? 'phone' : botChoice;
+    } else {
+        console.log('Where do you want to get the files from?');
+        console.log('1) GitHub (Seif796/memora)');
+        console.log('2) Server Mobile (Termux)');
+        const choice = await ask('Choose 1 or 2 (or press Enter for GitHub): ');
+        finalChoice = choice === '2' ? 'phone' : 'github';
     }
 
-    console.log('Where do you want to get the files from?');
-    console.log('1) GitHub (Seif796/memora)');
-    console.log('2) Server Mobile (Termux)');
-    const choice = await ask('Choose 1 or 2 (or press Enter for GitHub): ');
-
-    if (choice === '2') {
-        const entered = await ask(
-            savedPhoneUrl
-                ? `Your Server URL [${savedPhoneUrl}] (press Enter to use): `
-                : 'Enter Your Server URL (e.g. https://xxxx.trycloudflare.com): '
-        );
-        const phoneUrl = (entered || savedPhoneUrl).replace(/\/+$/, '');
-        if (!phoneUrl) throw new Error('Phone Server URL is required');
+    if (finalChoice === 'phone' && !savedPhoneUrl) {
+        const entered = await ask('Enter Your Server URL from Termux: ');
+        savedPhoneUrl = entered.replace(/\/+$/, '');
+        if (!savedPhoneUrl) throw new Error('Server Mobile URL is required');
         fs.mkdirSync(path.dirname(PHONE_URL_FILE), { recursive: true });
-        fs.writeFileSync(PHONE_URL_FILE, phoneUrl, 'utf8');
-        await downloadFromPhone(destDir, phoneUrl);
-    } else {
-        await downloadFromGitHub(destDir);
+        fs.writeFileSync(PHONE_URL_FILE, savedPhoneUrl, 'utf8');
+    }
+
+    const count = finalChoice === 'phone'
+        ? await downloadFromPhone(destDir, savedPhoneUrl)
+        : await downloadFromGitHub(destDir);
+
+    const sourceLabel = finalChoice === 'phone' ? 'Server Mobile' : 'GitHub';
+    console.log(`Tamam! Placed ${count} item(s) in: ${destDir}`);
+
+    if (savedPhoneUrl) {
+        await fetch(`${savedPhoneUrl}/api/receive/ack`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ count, source: sourceLabel, target: 'Desktop\\New' })
+        }).catch(() => {});
     }
 }
 

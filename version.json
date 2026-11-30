@@ -1,4 +1,4 @@
 {
-  "version": "1.9.10",
-  "notes": "Use instant Telegram long-polling with explicit callback_query support so inline buttons respond immediately."
+  "version": "1.9.11",
+  "notes": "Confirm Telegram bot choice in laptop-receiver.js, clean Desktop\\New, place files, print Tamam!, and notify Telegram."
 }
