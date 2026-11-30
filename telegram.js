@@ -7,6 +7,8 @@ const db = require(path.join(__dirname, 'db.js'));
 const CHAT_ID_FILE = path.join(__dirname, 'Secert', 'chat-id.txt');
 const UPDATED_FLAG_FILE = path.join(__dirname, 'Secert', 'just-updated.txt');
 const WELCOME_ONCE_FILE = path.join(__dirname, 'Secert', 'welcome-sent.txt');
+const RX_SOURCE_FILE = path.join(__dirname, 'Secert', 'receive-source.txt');
+
 let cachedChatId = process.env.TELEGRAM_CHAT_ID || (fs.existsSync(CHAT_ID_FILE) ? fs.readFileSync(CHAT_ID_FILE, 'utf8').trim() : '');
 let lastUpdateOffset = 0;
 let isPolling = false;
@@ -18,6 +20,23 @@ function saveChatId(id) {
         fs.mkdirSync(path.dirname(CHAT_ID_FILE), { recursive: true });
         fs.writeFileSync(CHAT_ID_FILE, cachedChatId, 'utf8');
     } catch {}
+}
+
+function saveReceiveSource(source) {
+    try {
+        fs.mkdirSync(path.dirname(RX_SOURCE_FILE), { recursive: true });
+        fs.writeFileSync(RX_SOURCE_FILE, source, 'utf8');
+    } catch {}
+}
+
+function getReceiveSource() {
+    try {
+        if (fs.existsSync(RX_SOURCE_FILE)) {
+            const val = fs.readFileSync(RX_SOURCE_FILE, 'utf8').trim();
+            if (val === 'github' || val === 'phone') return val;
+        }
+    } catch {}
+    return 'github';
 }
 
 function getBotToken() {
@@ -78,32 +97,13 @@ async function sendTelegramMessage(text, chatIdOverride, extraPayload) {
     }
 }
 
-async function sendTelegramFile(filePath, caption, chatIdOverride) {
-    const token = getBotToken();
-    if (!token) return null;
-    const chatId = chatIdOverride || (await resolveChatId());
-    if (!chatId) return null;
-
-    try {
-        const form = new FormData();
-        form.append('chat_id', chatId);
-        if (caption) form.append('caption', caption);
-        const fileBuf = fs.readFileSync(filePath);
-        form.append('document', new Blob([fileBuf]), path.basename(filePath));
-
-        const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
-            method: 'POST',
-            body: form
-        });
-        return res.json();
-    } catch (err) {
-        console.error('[Telegram] sendDocument error:', err.message);
-        return null;
-    }
-}
-
-async function sendDeviceApprovalRequest(requestId, deviceName, userName) {
-    deviceApprovals.set(requestId, 'pending');
+async function sendDeviceApprovalRequest(requestId, deviceName, userName, chatIdOverride) {
+    deviceApprovals.set(requestId, {
+        status: 'pending',
+        deviceName,
+        userName,
+        createdAt: Date.now()
+    });
 
     const text = [
         'Memora Device Access Request',
@@ -112,7 +112,7 @@ async function sendDeviceApprovalRequest(requestId, deviceName, userName) {
         'Do you approve opening Memora on this device?'
     ].join('\n');
 
-    const res = await sendTelegramMessage(text, null, {
+    const res = await sendTelegramMessage(text, chatIdOverride || null, {
         reply_markup: {
             inline_keyboard: [
                 [
@@ -124,12 +124,13 @@ async function sendDeviceApprovalRequest(requestId, deviceName, userName) {
     });
 
     if (!res || !res.ok) {
-        throw new Error('Could not send Telegram approval. Set TELEGRAM_CHAT_ID in Secert/.env or send /start to your bot.');
+        throw new Error('Could not send Telegram approval. Send /start or /check to your bot.');
     }
 }
 
 function getDeviceApprovalStatus(requestId) {
-    return deviceApprovals.get(requestId) || 'pending';
+    const entry = deviceApprovals.get(requestId);
+    return entry ? entry.status : 'pending';
 }
 
 async function handleBotCommands() {
@@ -150,11 +151,12 @@ async function handleBotCommands() {
             if (update.callback_query) {
                 const cb = update.callback_query;
                 const payload = String(cb.data || '');
-                const [action, reqId] = payload.split(':');
+                const [action, value] = payload.split(':');
 
-                if (reqId && (action === 'approve' || action === 'deny')) {
+                if (value && (action === 'approve' || action === 'deny')) {
                     const status = action === 'approve' ? 'approved' : 'denied';
-                    deviceApprovals.set(reqId, status);
+                    const existing = deviceApprovals.get(value) || {};
+                    deviceApprovals.set(value, { ...existing, status });
 
                     await tgRequest('answerCallbackQuery', {
                         callback_query_id: cb.id,
@@ -166,6 +168,22 @@ async function handleBotCommands() {
                             chat_id: cb.message.chat.id,
                             message_id: cb.message.message_id,
                             text: `${cb.message.text}\n\nDecision: ${status.toUpperCase()}`
+                        });
+                    }
+                } else if (action === 'rxmode' && (value === 'github' || value === 'phone')) {
+                    saveReceiveSource(value);
+                    const label = value === 'github' ? 'GitHub' : 'Server Mobile';
+
+                    await tgRequest('answerCallbackQuery', {
+                        callback_query_id: cb.id,
+                        text: `Selected: ${label}`
+                    });
+
+                    if (cb.message && cb.message.chat) {
+                        await tgRequest('editMessageText', {
+                            chat_id: cb.message.chat.id,
+                            message_id: cb.message.message_id,
+                            text: `Receive Source Selected: ${label}\nNow run Start-Laptop-Receiver.bat on your laptop and press Enter to confirm.`
                         });
                     }
                 }
@@ -184,8 +202,37 @@ async function handleBotCommands() {
             if (cmd === '/start') {
                 saveChatId(chatId);
                 await sendTelegramMessage(
-                    `Memora Bot is ready!\nYour Chat ID: ${chatId}\nSite: https://seif796.github.io/memora/\n\nCommands:\n/stats - Users & tasks count\n/tasks - Latest tasks\n/receive - Pull latest Receive/ files\n/update - Update & restart server\n/restart - Restart server`,
+                    `Memora Bot is ready!\nYour Chat ID: ${chatId}\nSite: https://seif796.github.io/memora/\n\nCommands:\n/check - Check pending device approvals\n/receive - Choose GitHub or Server Mobile\n/stats - Users & tasks count\n/tasks - Latest tasks\n/update - Update & restart server\n/restart - Restart server`,
                     chatId
+                );
+            } else if (cmd === '/check') {
+                saveChatId(chatId);
+                const pendingList = [];
+                for (const [reqId, info] of deviceApprovals.entries()) {
+                    if (info.status === 'pending') pendingList.push({ reqId, ...info });
+                }
+
+                if (pendingList.length === 0) {
+                    await sendTelegramMessage('No pending device approval requests right now.', chatId);
+                } else {
+                    for (const item of pendingList) {
+                        await sendDeviceApprovalRequest(item.reqId, item.deviceName, item.userName, chatId);
+                    }
+                }
+            } else if (cmd === '/receive' || cmd === '/recive') {
+                await sendTelegramMessage(
+                    'Where do you want to pull files from on your laptop?',
+                    chatId,
+                    {
+                        reply_markup: {
+                            inline_keyboard: [
+                                [
+                                    { text: 'GitHub', callback_data: 'rxmode:github' },
+                                    { text: 'Server Mobile', callback_data: 'rxmode:phone' }
+                                ]
+                            ]
+                        }
+                    }
                 );
             } else if (cmd === '/restart') {
                 await sendTelegramMessage('Restarting server now...', chatId);
@@ -195,29 +242,6 @@ async function handleBotCommands() {
                 } catch {}
                 await tgRequest('getUpdates', { offset: lastUpdateOffset, timeout: 0 }).catch(() => {});
                 setTimeout(() => process.exit(42), 500);
-            } else if (cmd === '/receive' || cmd === '/recive') {
-                await sendTelegramMessage('جاري تجهيز الملفات وإرسالها للابتوب...', chatId);
-                try {
-                    const tmp = path.join(os.tmpdir(), `memora-rx-${Date.now()}.tar.gz`);
-                    const res = await fetch(`https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz?t=${Date.now()}`);
-                    if (res.ok) {
-                        fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
-                        fs.mkdirSync(path.join(__dirname, 'Receive'), { recursive: true });
-                        await new Promise((resolve, reject) => {
-                            execFile('tar', ['-xzf', tmp, '--strip-components=1', '-C', __dirname, 'memora-main/Receive'], (e) => (e ? reject(e) : resolve()));
-                        });
-                        fs.unlink(tmp, () => {});
-                    }
-
-                    const flagPath = path.join(__dirname, 'Secert', 'pending-laptop-receive.txt');
-                    fs.mkdirSync(path.dirname(flagPath), { recursive: true });
-                    fs.writeFileSync(flagPath, chatId, 'utf8');
-
-                    const files = fs.readdirSync(path.join(__dirname, 'Receive'));
-                    await sendTelegramMessage(`جاهز للابتوب (${files.length} ملف/فولدر) - أول ما اللابتوب يسحبهم هيوصلك تأكيد هنا.`, chatId);
-                } catch (err) {
-                    await sendTelegramMessage(`Receive failed: ${err.message}`, chatId);
-                }
             } else if (cmd === '/update') {
                 await sendTelegramMessage('Checking and downloading all new files from GitHub...', chatId);
                 try {
@@ -313,5 +337,6 @@ module.exports = {
     initTelegramBot,
     sendTelegramMessage,
     sendDeviceApprovalRequest,
-    getDeviceApprovalStatus
+    getDeviceApprovalStatus,
+    getReceiveSource
 };

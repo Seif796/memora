@@ -1,4 +1,4 @@
 {
-  "version": "1.9.6",
-  "notes": "Ask user to pull from GitHub (1) or Phone Server (2) and save all files into Desktop\\New."
+  "version": "1.9.7",
+  "notes": "Added /check Telegram command, GitHub/Server Mobile selection in /receive, Enter confirmation in laptop-receiver.js, and clean 'Your Server :' output in Termux."
 }

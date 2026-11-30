@@ -15,7 +15,8 @@ const {
     initTelegramBot,
     sendTelegramMessage,
     sendDeviceApprovalRequest,
-    getDeviceApprovalStatus
+    getDeviceApprovalStatus,
+    getReceiveSource
 } = require(path.join(__dirname, 'telegram.js'));
 
 // Load Secert/.env (or root .env) if present
@@ -359,7 +360,11 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/receive/pending') {
         const flagPath = path.join(__dirname, 'Secert', 'pending-laptop-receive.txt');
-        return sendJson(res, 200, { pending: fs.existsSync(flagPath) });
+        return sendJson(res, 200, { pending: fs.existsSync(flagPath), source: getReceiveSource() });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/receive/source') {
+        return sendJson(res, 200, { source: getReceiveSource() });
     }
 
     if (req.method === 'POST' && pathname === '/api/receive/ack') {

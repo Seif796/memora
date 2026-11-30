@@ -24,7 +24,6 @@ REQUIRE_OTP=false
 EOF
 fi
 
-# Create 1-word shortcut command: memora
 if [ -n "$PREFIX" ] && [ -d "$PREFIX/bin" ]; then
     cat << 'SHORTCUT' > "$PREFIX/bin/memora"
 #!/bin/bash
@@ -51,4 +50,11 @@ termux-wake-lock 2>/dev/null || true
     done
 ) &
 
-cloudflared tunnel --url http://localhost:3000
+cloudflared tunnel --url http://localhost:3000 2>&1 | while IFS= read -r line; do
+    URL=$(echo "$line" | grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' | head -n 1)
+    if [ -n "$URL" ]; then
+        echo ""
+        echo "Your Server : $URL"
+        echo ""
+    fi
+done

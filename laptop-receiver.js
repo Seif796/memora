@@ -43,12 +43,12 @@ async function downloadFromGitHub(destDir) {
 }
 
 async function downloadFromPhone(destDir, phoneUrl) {
-    console.log(`Downloading files from Phone Server (${phoneUrl}) into Desktop\\New...`);
+    console.log(`Downloading files from Server Mobile (${phoneUrl}) into Desktop\\New...`);
     fs.rmSync(destDir, { recursive: true, force: true });
     fs.mkdirSync(destDir, { recursive: true });
 
     const res = await fetch(`${phoneUrl}/api/receive/archive`);
-    if (!res.ok) throw new Error('Failed to download from Phone Server');
+    if (!res.ok) throw new Error('Failed to download from Server Mobile');
 
     const tmp = path.join(os.tmpdir(), `memora-phone-${Date.now()}.tar.gz`);
     fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
@@ -62,27 +62,51 @@ async function downloadFromPhone(destDir, phoneUrl) {
 async function main() {
     const destDir = getDesktopNewDir();
 
+    let savedPhoneUrl = '';
+    if (fs.existsSync(PHONE_URL_FILE)) {
+        savedPhoneUrl = fs.readFileSync(PHONE_URL_FILE, 'utf8').trim().replace(/\/+$/, '');
+    }
+
+    let botChoice = '';
+    if (savedPhoneUrl) {
+        try {
+            const res = await fetch(`${savedPhoneUrl}/api/receive/source`);
+            if (res.ok) {
+                const data = await res.json();
+                botChoice = data.source || '';
+            }
+        } catch {}
+    }
+
+    if (botChoice === 'github' || botChoice === 'phone') {
+        const label = botChoice === 'github' ? 'GitHub (1)' : 'Server Mobile (2)';
+        console.log(`Telegram Bot selection: ${label}`);
+        const confirm = await ask(`Press Enter to confirm [${label}], or type 1 (GitHub) / 2 (Server Mobile): `);
+        const finalChoice = confirm === '1' ? 'github' : confirm === '2' ? 'phone' : botChoice;
+
+        if (finalChoice === 'phone') {
+            await downloadFromPhone(destDir, savedPhoneUrl);
+        } else {
+            await downloadFromGitHub(destDir);
+        }
+        return;
+    }
+
     console.log('Where do you want to get the files from?');
-    console.log('1) From GitHub (Seif796/memora)');
-    console.log('2) From Phone Server (Termux)');
-    const choice = await ask('Choose 1 or 2: ');
+    console.log('1) GitHub (Seif796/memora)');
+    console.log('2) Server Mobile (Termux)');
+    const choice = await ask('Choose 1 or 2 (or press Enter for GitHub): ');
 
     if (choice === '2') {
-        let phoneUrl = '';
-        if (fs.existsSync(PHONE_URL_FILE)) {
-            phoneUrl = fs.readFileSync(PHONE_URL_FILE, 'utf8').trim().replace(/\/+$/, '');
-        }
         const entered = await ask(
-            phoneUrl
-                ? `Phone Server URL [${phoneUrl}] (press Enter to use saved): `
-                : 'Enter Phone Server URL (e.g. https://xxxx.trycloudflare.com): '
+            savedPhoneUrl
+                ? `Your Server URL [${savedPhoneUrl}] (press Enter to use): `
+                : 'Enter Your Server URL (e.g. https://xxxx.trycloudflare.com): '
         );
-        if (entered) {
-            phoneUrl = entered.replace(/\/+$/, '');
-            fs.mkdirSync(path.dirname(PHONE_URL_FILE), { recursive: true });
-            fs.writeFileSync(PHONE_URL_FILE, phoneUrl, 'utf8');
-        }
+        const phoneUrl = (entered || savedPhoneUrl).replace(/\/+$/, '');
         if (!phoneUrl) throw new Error('Phone Server URL is required');
+        fs.mkdirSync(path.dirname(PHONE_URL_FILE), { recursive: true });
+        fs.writeFileSync(PHONE_URL_FILE, phoneUrl, 'utf8');
         await downloadFromPhone(destDir, phoneUrl);
     } else {
         await downloadFromGitHub(destDir);
