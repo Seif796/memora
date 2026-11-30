@@ -1,4 +1,4 @@
 {
-  "version": "1.9.7",
-  "notes": "Added /check Telegram command, GitHub/Server Mobile selection in /receive, Enter confirmation in laptop-receiver.js, and clean 'Your Server :' output in Termux."
+  "version": "1.9.8",
+  "notes": "Force IPv4-first DNS and add 8s fetch timeout in Telegram bot so it connects fast without hanging."
 }

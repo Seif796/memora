@@ -50,7 +50,8 @@ async function tgRequest(method, payload) {
     const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload || {})
+        body: JSON.stringify(payload || {}),
+        signal: AbortSignal.timeout(8000)
     });
     return res.json();
 }

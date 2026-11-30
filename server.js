@@ -1,4 +1,6 @@
 const http = require('node:http');
+const dns = require('node:dns');
+dns.setDefaultResultOrder('ipv4first');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');

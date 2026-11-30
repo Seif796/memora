@@ -4,7 +4,8 @@ const path = require('node:path');
 const state = {
     status: 'not_initialized',
     pairingCode: null,
-    sock: null
+    sock: null,
+    retries: 0
 };
 
 function normalizePhone(rawPhone) {
@@ -55,14 +56,16 @@ async function initWhatsApp() {
 
         if (connection === 'close') {
             const statusCode = lastDisconnect?.error?.output?.statusCode;
-            const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+            const shouldReconnect = statusCode !== DisconnectReason.loggedOut && statusCode !== 401 && state.retries < 5;
             state.status = 'disconnected';
             if (shouldReconnect) {
-                setTimeout(() => initWhatsApp(), 2000);
+                state.retries += 1;
+                setTimeout(() => initWhatsApp(), 3000);
             }
         } else if (connection === 'open') {
             state.status = 'ready';
             state.pairingCode = null;
+            state.retries = 0;
             console.log('[WhatsApp] Connected and ready!');
         }
     });
