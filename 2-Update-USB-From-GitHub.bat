@@ -1,5 +1,6 @@
 @echo off
-title Memora USB Manager
+title Memora USB Updater (GitHub)
+color 0E
 
 :detect_usb
 set "USB_ROOT="
@@ -8,7 +9,7 @@ for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "$d=[System.IO
 if not defined USB_ROOT (
     cls
     echo =========================================
-    echo           MEMORA USB MANAGER
+    echo         MEMORA USB UPDATER (GITHUB)
     echo =========================================
     echo.
     echo [ERROR] No USB flash drive detected!
@@ -20,10 +21,15 @@ if not defined USB_ROOT (
 
 cd /d "%USB_ROOT%"
 
+if exist "%USB_ROOT%usb-security.ps1" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%USB_ROOT%usb-security.ps1" -Mode Verify -TargetRoot "%USB_ROOT%"
+    if errorlevel 1 exit /b 1
+)
+
 :menu
 cls
 echo =========================================
-echo           MEMORA USB MANAGER
+echo         MEMORA USB UPDATER (GITHUB)
 echo =========================================
 echo  Target USB Drive: %USB_ROOT%
 echo -----------------------------------------
@@ -53,8 +59,8 @@ exit /b 0
 :wipe_only
 call :check_usb_ready || exit /b 1
 echo.
-echo [1/1] Deleting all files and folders on %USB_ROOT% (keeping protected files)...
-powershell -NoProfile -Command "Get-ChildItem -LiteralPath '%USB_ROOT%' -Force | Where-Object { $_.Name -notin @('Secert','node.exe','Memora.exe','Update-USB.bat','System Volume Information') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
+echo [1/1] Deleting all unprotected files and folders on %USB_ROOT%...
+powershell -NoProfile -Command "Get-ChildItem -LiteralPath '%USB_ROOT%' -Force | Where-Object { $_.Name -notin @('Secert','node.exe','Memora.exe','.memora-security.json','.memora-security.log','1-Start-Memora.bat','2-Update-USB-From-GitHub.bat','3-USB-Security-Vault.bat','usb-security.ps1','System Volume Information') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
 echo.
 echo Done! All unprotected files and folders on %USB_ROOT% have been deleted.
 pause
@@ -64,7 +70,7 @@ goto menu
 call :check_usb_ready || exit /b 1
 echo.
 echo [1/3] Deleting old files and folders on %USB_ROOT% (keeping protected files)...
-powershell -NoProfile -Command "Get-ChildItem -LiteralPath '%USB_ROOT%' -Force | Where-Object { $_.Name -notin @('Secert','node.exe','Memora.exe','Update-USB.bat','System Volume Information') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
+powershell -NoProfile -Command "Get-ChildItem -LiteralPath '%USB_ROOT%' -Force | Where-Object { $_.Name -notin @('Secert','node.exe','Memora.exe','.memora-security.json','.memora-security.log','1-Start-Memora.bat','2-Update-USB-From-GitHub.bat','3-USB-Security-Vault.bat','usb-security.ps1','System Volume Information') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
 call :download_github
 if errorlevel 1 (
     pause

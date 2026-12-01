@@ -186,7 +186,7 @@ async function handleBotCommands() {
                             await tgRequest('editMessageText', {
                                 chat_id: cb.message.chat.id,
                                 message_id: cb.message.message_id,
-                                text: `Receive Source Selected: ${label}\nNow run Start-Laptop-Receiver.bat on your laptop and press Enter to confirm.`
+                                text: `Receive Source Selected: ${label}\nNow run 1-Start-Memora.bat (Option 2) on your laptop and press Enter to confirm.`
                             }).catch(() => {});
                         }
                     } else if (action === 'menu' && value) {
