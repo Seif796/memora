@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Position = 0)]
     [ValidateSet('Verify', 'Menu')]
     [string]$Mode = 'Menu',
@@ -20,6 +20,31 @@ $Root = Get-UsbRoot
 $ConfigPath = Join-Path $Root '.memora-security.json'
 $LogPath    = Join-Path $Root '.memora-security.log'
 $PrivateItems = @('Secert', 'Receive', 'notes')
+
+function Send-TelegramSecurityAlert {
+    param([string]$AlertText)
+    try {
+        $envFile = Join-Path $Root 'Secert\.env'
+        if (-not (Test-Path -LiteralPath $envFile)) { $envFile = Join-Path $Root '.env' }
+        $token = ''
+        $chatId = ''
+        if (Test-Path -LiteralPath $envFile) {
+            foreach ($line in Get-Content -LiteralPath $envFile -ErrorAction SilentlyContinue) {
+                if ($line -match '^\s*TELEGRAM_BOT_TOKEN\s*=\s*(.+)$') { $token = $Matches[1].Trim().Trim('"').Trim("'") }
+                if ($line -match '^\s*TELEGRAM_CHAT_ID\s*=\s*(.+)$') { $chatId = $Matches[1].Trim().Trim('"').Trim("'") }
+            }
+        }
+        $chatFile = Join-Path $Root 'Secert\chat-id.txt'
+        if (-not $chatId -and (Test-Path -LiteralPath $chatFile)) {
+            $chatId = (Get-Content -LiteralPath $chatFile -Raw).Trim()
+        }
+        if ($token -and $chatId) {
+            $body = @{ chat_id = $chatId; text = $AlertText } | ConvertTo-Json
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-RestMethod -Uri "https://api.telegram.org/bot$token/sendMessage" -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 5 | Out-Null
+        }
+    } catch {}
+}
 
 function Write-SecurityLog {
     param([string]$EventText)
@@ -122,6 +147,7 @@ function Invoke-VerifyPassword {
     }
 
     Write-SecurityLog "SECURITY LOCKOUT triggered after $maxAttempts failed attempts."
+    Send-TelegramSecurityAlert ("🚨 [USB SECURITY ALERT] 3 failed USB password attempts on PC: $env:COMPUTERNAME at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')!")
     Write-Host ""
     Write-Host "[LOCKOUT] Too many wrong attempts! Waiting 30 seconds..." -ForegroundColor Red
     Start-Sleep -Seconds 30
@@ -165,6 +191,7 @@ function Invoke-SecurityScan {
     $autorun = Join-Path $Root 'autorun.inf'
     if (Test-Path -LiteralPath $autorun) {
         $issues++
+        Send-TelegramSecurityAlert ("🚨 [USB SECURITY ALERT] Suspicious autorun.inf detected on USB ($Root) on PC: $env:COMPUTERNAME!")
         Write-Host "[WARNING] Suspicious 'autorun.inf' detected on USB!" -ForegroundColor Red
         $ans = Read-Host "Delete autorun.inf now? (Y/N)"
         if ($ans -match '^[Yy]') {

@@ -295,7 +295,89 @@ function startUsbCollector() {
     }, 3000);
 }
 
+const securityAlertsCooldown = new Map();
+const failedLoginTracker = new Map();
+const blockedIps = new Map();
+
+function getClientIp(req) {
+    const fwd = req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || '';
+    if (fwd) return String(fwd).split(',')[0].trim();
+    return String(req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+}
+
+function isIpBlocked(ip) {
+    const until = blockedIps.get(ip);
+    if (!until) return false;
+    if (Date.now() > until) {
+        blockedIps.delete(ip);
+        return false;
+    }
+    return true;
+}
+
+function reportSecurityEvent(req, type, details, { blockMinutes = 0 } = {}) {
+    const ip = getClientIp(req);
+    const now = Date.now();
+    if (blockMinutes > 0) {
+        blockedIps.set(ip, now + blockMinutes * 60 * 1000);
+    }
+
+    const timeStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    const logLine = `[${timeStr}] [${type}] IP=${ip} ${req.method} ${req.url} | ${details}\n`;
+    try {
+        const logDir = path.join(__dirname, 'Secert');
+        fs.mkdirSync(logDir, { recursive: true });
+        fs.appendFileSync(path.join(logDir, 'security-alerts.log'), logLine, 'utf8');
+    } catch {}
+
+    const key = `${ip}:${type}`;
+    const lastSent = securityAlertsCooldown.get(key) || 0;
+    if (now - lastSent < 60 * 1000) return;
+    securityAlertsCooldown.set(key, now);
+
+    const ua = String(req.headers['user-agent'] || 'unknown').slice(0, 100);
+    const msg =
+        `🚨 [SECURITY ALERT] Intrusion Attempt Detected!\n` +
+        `• Type: ${type}\n` +
+        `• IP: ${ip}\n` +
+        `• Request: ${req.method} ${req.url}\n` +
+        `• Details: ${details}\n` +
+        `• Agent: ${ua}\n` +
+        `• Time: ${timeStr}` +
+        (blockMinutes > 0 ? `\n• Action: IP blocked for ${blockMinutes} min` : '');
+
+    sendTelegramMessage(msg).catch(() => {});
+}
+
+function detectSuspiciousRequest(req, url) {
+    const rawUrl = decodeURIComponent(String(req.url || '')).toLowerCase();
+    const pathname = url.pathname.toLowerCase();
+    const ua = String(req.headers['user-agent'] || '').toLowerCase();
+
+    if (rawUrl.includes('..') || rawUrl.includes('\0')) {
+        return 'Path traversal attempt';
+    }
+    const sensitivePaths = ['/.env', '/.git', '/secert', '/wp-admin', '/wp-login', '/phpmyadmin', '/.htaccess', '/etc/passwd', '/cmd.exe', '/powershell'];
+    if (sensitivePaths.some((p) => pathname.includes(p))) {
+        return `Sensitive/scanner path probe (${pathname})`;
+    }
+    const attackPatterns = ['<script', 'union select', 'drop table', 'sleep(', 'benchmark(', 'eval(', 'base64_decode'];
+    if (attackPatterns.some((pat) => rawUrl.includes(pat))) {
+        return 'XSS/SQLi injection pattern in URL';
+    }
+    const scannerAgents = ['sqlmap', 'nikto', 'nmap', 'masscan', 'acunetix', 'nessus', 'gobuster', 'dirbuster'];
+    if (scannerAgents.some((bot) => ua.includes(bot))) {
+        return `Vulnerability scanner detected (${ua.slice(0, 40)})`;
+    }
+    return null;
+}
+
 const server = http.createServer(async (req, res) => {
+    const clientIp = getClientIp(req);
+    if (isIpBlocked(clientIp)) {
+        return sendJson(res, 429, { error: 'Too many suspicious attempts. Temporarily blocked.' });
+    }
+
     if (req.method === 'OPTIONS') {
         res.writeHead(204, {
             'Access-Control-Allow-Origin': '*',
@@ -307,6 +389,12 @@ const server = http.createServer(async (req, res) => {
 
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const pathname = url.pathname;
+
+    const threat = detectSuspiciousRequest(req, url);
+    if (threat) {
+        reportSecurityEvent(req, 'Intrusion Probe', threat, { blockMinutes: 10 });
+        return sendJson(res, 403, { error: 'Forbidden' });
+    }
 
     // Serve static frontend files
     if (req.method === 'GET' && PUBLIC_FILES[pathname]) {
@@ -441,6 +529,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && pathname === '/api/sync') {
         if ((req.headers['x-sync-key'] || '') !== SYNC_KEY) {
+            reportSecurityEvent(req, 'Invalid Sync Key', 'Attempted /api/sync with invalid x-sync-key');
             return sendJson(res, 403, { error: 'Invalid sync key' });
         }
         try {
@@ -482,6 +571,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/update/apply') {
         const user = getAuthUser(req);
         if (!user || user.role !== 'admin') {
+            reportSecurityEvent(req, 'Unauthorized Update Attempt', `User: ${user ? user.email : 'anonymous'}`);
             return sendJson(res, 403, { error: 'Admin access required to update the system' });
         }
 
@@ -562,8 +652,20 @@ const server = http.createServer(async (req, res) => {
             );
 
             if (!user || !verifyPassword(password, user.passwordHash)) {
+                const now = Date.now();
+                const rec = failedLoginTracker.get(clientIp) || { count: 0, firstAt: now };
+                if (now - rec.firstAt > 10 * 60 * 1000) {
+                    rec.count = 0;
+                    rec.firstAt = now;
+                }
+                rec.count += 1;
+                failedLoginTracker.set(clientIp, rec);
+                if (rec.count >= 3) {
+                    reportSecurityEvent(req, 'Brute-Force Login', `${rec.count} failed logins for "${identifier}"`, { blockMinutes: 10 });
+                }
                 return sendJson(res, 401, { error: 'Invalid email/username or password' });
             }
+            failedLoginTracker.delete(clientIp);
 
             if (process.env.REQUIRE_OTP === 'true' && user.phone) {
                 const code = String(crypto.randomInt(100000, 999999));
@@ -603,6 +705,7 @@ const server = http.createServer(async (req, res) => {
                 return sendJson(res, 400, { error: 'Verification code expired or not found' });
             }
             if (otpEntry.code !== code) {
+                reportSecurityEvent(req, 'Invalid OTP Attempt', `Wrong OTP submitted for phone ${phone}`);
                 return sendJson(res, 401, { error: 'Incorrect verification code' });
             }
 
@@ -641,6 +744,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith('/api/admin')) {
         const user = getAuthUser(req);
         if (!user || user.role !== 'admin') {
+            reportSecurityEvent(req, 'Unauthorized Admin Probe', `Blocked access to ${pathname} by ${user ? user.email : 'anonymous'}`);
             return sendJson(res, 403, { error: 'Admin access required' });
         }
 
