@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Position = 0)]
     [ValidateSet('Verify', 'Menu')]
     [string]$Mode = 'Menu',
@@ -210,6 +210,68 @@ function Set-VaultLock {
     }
 }
 
+# Files that must stay visible so you can open the vault again.
+$KeepVisible = @(
+    '3-USB-Security-Vault.bat',
+    'usb-security.ps1',
+    '.memora-security.json',
+    '.memora-security.log',
+    'System Volume Information',
+    '$RECYCLE.BIN'
+)
+
+function Hide-AllItems {
+    $items = Get-ChildItem -LiteralPath $Root -Force -ErrorAction SilentlyContinue |
+        Where-Object { $KeepVisible -notcontains $_.Name }
+    $hiddenNow = @()
+    foreach ($it in $items) {
+        # Skip things that were already hidden, so Restore does not reveal them.
+        if ($it.Attributes -band [IO.FileAttributes]::Hidden) { continue }
+        attrib +h +s "$($it.FullName)" 2>$null
+        $hiddenNow += $it.Name
+    }
+    if (Test-Path -LiteralPath $ConfigPath) {
+        $cfg = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+        $cfg | Add-Member -NotePropertyName hiddenItems -NotePropertyValue @($hiddenNow) -Force
+        $cfg.locked = $true
+        $cfg.updatedAt = (Get-Date).ToString('o')
+        Save-SecurityConfig -ConfigObj $cfg
+    }
+    Write-SecurityLog "Hide ALL: $($hiddenNow.Count) items hidden."
+    Write-Host "[HIDDEN] $($hiddenNow.Count) items hidden. Only the vault launcher is visible now." -ForegroundColor Green
+    Write-Host "Run 3-USB-Security-Vault.bat and choose 8 to bring everything back." -ForegroundColor Yellow
+}
+
+function Restore-AllItems {
+    $names = @()
+    if (Test-Path -LiteralPath $ConfigPath) {
+        $cfg = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+        if ($cfg.hiddenItems) { $names = @($cfg.hiddenItems) }
+    }
+    $count = 0
+    if ($names.Count -gt 0) {
+        foreach ($n in $names) {
+            $full = Join-Path $Root $n
+            if (Test-Path -LiteralPath $full) { attrib -h -s "$full" 2>$null; $count++ }
+        }
+    } else {
+        # Fallback: the saved list is missing, so show everything except system folders.
+        Write-Host "[INFO] No saved list found. Showing ALL items (some may have been hidden before)." -ForegroundColor Yellow
+        Get-ChildItem -LiteralPath $Root -Force -ErrorAction SilentlyContinue |
+            Where-Object { $KeepVisible -notcontains $_.Name } |
+            ForEach-Object { attrib -h -s "$($_.FullName)" 2>$null; $count++ }
+    }
+    if (Test-Path -LiteralPath $ConfigPath) {
+        $cfg = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+        $cfg | Add-Member -NotePropertyName hiddenItems -NotePropertyValue @() -Force
+        $cfg.locked = $false
+        $cfg.updatedAt = (Get-Date).ToString('o')
+        Save-SecurityConfig -ConfigObj $cfg
+    }
+    Write-SecurityLog "Restore ALL: $count items shown."
+    Write-Host "[RESTORED] $count items are visible again." -ForegroundColor Green
+}
+
 function Invoke-SecurityScan {
     Write-Host ""
     Write-Host "=== USB SECURITY & INTEGRITY SCAN ===" -ForegroundColor Cyan
@@ -309,9 +371,11 @@ while ($true) {
     Write-Host " 4) Run USB Malware & Integrity Scan"
     Write-Host " 5) View Security Audit Log"
     Write-Host " 6) Check / Enable Windows BitLocker"
+    Write-Host " 7) HIDE ALL files on this USB (only the vault stays visible)"
+    Write-Host " 8) RESTORE ALL hidden files"
     Write-Host " 0) Exit"
     Write-Host "=========================================" -ForegroundColor Cyan
-    $choice = Read-Host "Choose 1-6 or 0"
+    $choice = Read-Host "Choose 1-8 or 0"
 
     switch ($choice) {
         '1' { Set-VaultLock -Lock $true; Pause }
@@ -329,6 +393,12 @@ while ($true) {
             Write-Host "  manage-bde -on $driveLetter -Password" -ForegroundColor White
             Pause
         }
+        '7' {
+            $sure = Read-Host "Hide EVERYTHING except the vault launcher? Type YES"
+            if ($sure -eq 'YES') { Hide-AllItems }
+            Pause
+        }
+        '8' { Restore-AllItems; Pause }
         '0' { exit 0 }
     }
 }
