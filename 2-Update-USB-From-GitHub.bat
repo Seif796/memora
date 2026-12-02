@@ -73,7 +73,7 @@ set /p "sure=Type YES to continue: "
 if /i not "%sure%"=="YES" goto menu
 echo.
 echo [1/1] Deleting all unprotected files and folders on %USB_ROOT%...
-powershell -NoProfile -Command "Get-ChildItem -LiteralPath '%USB_ROOT%' -Force | Where-Object { $_.Name -notin @('Secert','Receive','notes','USB_Collected','Backups','Received','USB_Received','الحجات الي عايز تخليها notes','node.exe','Memora.exe','.memora-security.json','.memora-security.log','1-Start-Memora.bat','0-Start-All.bat','2-Update-USB-From-GitHub.bat','3-USB-Security-Vault.bat','usb-security.ps1','System Volume Information') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
+powershell -NoProfile -Command "Get-ChildItem -LiteralPath '%USB_ROOT%' -Force | Where-Object { $_.Name -notin @('Secert','Receive','notes','USB_Collected','Backups','Received','USB_Received','الحجات الي عايز تخليها notes','node.exe','Memora.exe','.memora-security.json','.memora-security.log','1-Start-Memora.bat','Start-All-Memora.bat','2-Update-USB-From-GitHub.bat','3-USB-Security-Vault.bat','usb-security.ps1','System Volume Information') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
 echo.
 echo Done! All unprotected files and folders on %USB_ROOT% have been deleted.
 pause
@@ -88,7 +88,7 @@ set /p "sure=Type YES to continue: "
 if /i not "%sure%"=="YES" goto menu
 echo.
 echo [1/3] Deleting old files and folders on %USB_ROOT% (keeping protected files)...
-powershell -NoProfile -Command "Get-ChildItem -LiteralPath '%USB_ROOT%' -Force | Where-Object { $_.Name -notin @('Secert','Receive','notes','USB_Collected','Backups','Received','USB_Received','الحجات الي عايز تخليها notes','node.exe','Memora.exe','.memora-security.json','.memora-security.log','1-Start-Memora.bat','0-Start-All.bat','2-Update-USB-From-GitHub.bat','3-USB-Security-Vault.bat','usb-security.ps1','System Volume Information') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
+powershell -NoProfile -Command "Get-ChildItem -LiteralPath '%USB_ROOT%' -Force | Where-Object { $_.Name -notin @('Secert','Receive','notes','USB_Collected','Backups','Received','USB_Received','الحجات الي عايز تخليها notes','node.exe','Memora.exe','.memora-security.json','.memora-security.log','1-Start-Memora.bat','Start-All-Memora.bat','2-Update-USB-From-GitHub.bat','3-USB-Security-Vault.bat','usb-security.ps1','System Volume Information') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
 call :download_github
 if errorlevel 1 (
     pause
