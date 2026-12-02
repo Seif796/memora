@@ -324,8 +324,9 @@ const otpAttempts = new Map();
 
 function getClientIp(req) {
     const fwd = req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || '';
-    if (fwd) return String(fwd).split(',')[0].trim();
-    return String(req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+    const raw = fwd ? String(fwd).split(',')[0].trim() : String(req.socket?.remoteAddress || 'unknown');
+    const cleaned = raw.replace(/^::ffff:/, '');
+    return cleaned === '::1' ? '127.0.0.1' : cleaned;
 }
 
 function isIpBlocked(ip) {
@@ -398,7 +399,10 @@ function detectSuspiciousRequest(req, url) {
 const server = http.createServer(async (req, res) => {
     const clientIp = getClientIp(req);
     if (isIpBlocked(clientIp)) {
-        return sendJson(res, 429, { error: 'Too many suspicious attempts. Temporarily blocked.' });
+        return sendJson(res, 429, {
+            error: 'Too many failed attempts! Security alert sent to Telegram. Resetting session...',
+            forceLogout: true
+        });
     }
 
     if (req.method === 'OPTIONS') {
@@ -692,6 +696,10 @@ const server = http.createServer(async (req, res) => {
                 failedLoginTracker.set(clientIp, rec);
                 if (rec.count >= 3) {
                     reportSecurityEvent(req, 'Brute-Force Login', `${rec.count} failed logins for "${identifier}"`, { blockMinutes: 10 });
+                    return sendJson(res, 429, {
+                        error: 'Too many failed login attempts (3+). Telegram alert sent! Logging out & restarting...',
+                        forceLogout: true
+                    });
                 }
                 return sendJson(res, 401, { error: 'Invalid email/username or password' });
             }
@@ -741,7 +749,10 @@ const server = http.createServer(async (req, res) => {
                 db.writeDb(data);
                 otpAttempts.delete(phone);
                 reportSecurityEvent(req, 'OTP Brute-Force', `5 failed OTP attempts for phone ${phone}`, { blockMinutes: 10 });
-                return sendJson(res, 429, { error: 'Too many attempts. Request a new code.' });
+                return sendJson(res, 429, {
+                    error: 'Too many wrong OTP attempts! Telegram alert sent. Logging out...',
+                    forceLogout: true
+                });
             }
 
             if (otpEntry.code !== code) {

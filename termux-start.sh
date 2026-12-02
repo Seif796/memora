@@ -17,11 +17,20 @@ cat << 'EOF' > ~/memora/Secert/.env
 PORT=3000
 ENABLE_WHATSAPP=true
 WHATSAPP_BOT_PHONE=201144554222
-TELEGRAM_BOT_TOKEN=9072223985:AAEdNMwOUAiZabPHAfIu0RK0JyIddVwLy34
+TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
 ALLOW_SIGNUP=false
-REQUIRE_OTP=false
+REQUIRE_OTP=true
+SYNC_KEY=
 EOF
+fi
+
+if ! grep -qE '^SYNC_KEY=.{16,}' ~/memora/Secert/.env; then
+    NEW_KEY=$(node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")
+    grep -v '^SYNC_KEY=' ~/memora/Secert/.env > ~/memora/Secert/.env.tmp || true
+    echo "SYNC_KEY=$NEW_KEY" >> ~/memora/Secert/.env.tmp
+    mv ~/memora/Secert/.env.tmp ~/memora/Secert/.env
+    echo "[Security] Generated random SYNC_KEY in ~/memora/Secert/.env"
 fi
 
 if [ -n "$PREFIX" ] && [ -d "$PREFIX/bin" ]; then

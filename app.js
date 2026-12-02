@@ -113,6 +113,24 @@ async function api(path, options = {}) {
                 const contentType = res.headers.get('content-type') || '';
                 if (contentType.includes('application/json')) {
                     const data = await res.json();
+                    if (res.status === 429 || data.forceLogout) {
+                        authToken = '';
+                        localStorage.removeItem(TOKEN_KEY);
+                        pendingOtpPhone = '';
+                        tasks = [];
+                        if (watchId !== null) {
+                            navigator.geolocation.clearWatch(watchId);
+                            watchId = null;
+                        }
+                        if (typeof otpForm !== 'undefined' && otpForm) otpForm.classList.add('hidden');
+                        if (typeof authForm !== 'undefined' && authForm) {
+                            authForm.classList.remove('hidden');
+                            authForm.reset();
+                        }
+                        showAuthView();
+                        setTimeout(() => window.location.reload(), 2000);
+                        throw new Error(data.error || 'Too many failed attempts! Restarting...');
+                    }
                     if (!res.ok) {
                         throw new Error(data.error || 'Request failed');
                     }

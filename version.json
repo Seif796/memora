@@ -1,4 +1,4 @@
 {
-  "version": "2.0.7",
-  "notes": "Fix CRLF line endings on all .bat files and fix USB detection in 2-Update-USB-From-GitHub.bat."
+  "version": "2.0.8",
+  "notes": "Auto force-logout & reload on 3+ failed web logins (including localhost) with Telegram alert, plus Termux SYNC_KEY & WhatsApp OTP setup."
 }
