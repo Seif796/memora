@@ -1,4 +1,4 @@
-﻿param(
+param(
     [Parameter(Position = 0)]
     [ValidateSet('Verify', 'Menu')]
     [string]$Mode = 'Menu',
@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 
 function Get-UsbRoot {
     if ($TargetRoot -and (Test-Path -LiteralPath $TargetRoot)) {
-        return ($TargetRoot.TrimEnd('\') + '\')
+        return ((Resolve-Path -LiteralPath $TargetRoot).Path.TrimEnd('\') + '\')
     }
     $scriptRoot = Split-Path -Parent $MyInvocation.ScriptName
     if (-not $scriptRoot) { $scriptRoot = (Get-Location).Path }
@@ -58,16 +58,18 @@ function Write-SecurityLog {
     } catch {}
 }
 
-function Get-SaltedHash {
+function Get-LegacySha256Hash {
     param([string]$Password, [string]$SaltBase64)
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($SaltBase64 + ':' + $Password)
     $sha = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $hash = $sha.ComputeHash($bytes)
-        return [Convert]::ToBase64String($hash)
-    } finally {
-        $sha.Dispose()
-    }
+    try { return [Convert]::ToBase64String($sha.ComputeHash($bytes)) } finally { $sha.Dispose() }
+}
+
+function Get-SaltedHash {
+    param([string]$Password, [string]$SaltBase64)
+    $salt = [Convert]::FromBase64String($SaltBase64)
+    $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes($Password, $salt, 200000)
+    try { return [Convert]::ToBase64String($kdf.GetBytes(32)) } finally { $kdf.Dispose() }
 }
 
 function Read-MaskedPassword {
@@ -98,9 +100,9 @@ function Initialize-Password {
     Write-Host "No USB password is set yet. Create one now to protect your flash drive." -ForegroundColor Yellow
 
     while ($true) {
-        $p1 = Read-MaskedPassword -Prompt "New USB Password (min 4 chars)"
-        if ([string]::IsNullOrEmpty($p1) -or $p1.Length -lt 4) {
-            Write-Host "[!] Password must be at least 4 characters." -ForegroundColor Red
+        $p1 = Read-MaskedPassword -Prompt "New USB Password (min 8 chars)"
+        if ([string]::IsNullOrEmpty($p1) -or $p1.Length -lt 8) {
+            Write-Host "[!] Password must be at least 8 characters." -ForegroundColor Red
             continue
         }
         $p2 = Read-MaskedPassword -Prompt "Confirm USB Password"
@@ -115,15 +117,16 @@ function Initialize-Password {
         $hash = Get-SaltedHash -Password $p1 -SaltBase64 $salt
 
         $cfg = [PSCustomObject]@{
-            version   = 1
+            version   = 2
             salt      = $salt
             hash      = $hash
             locked    = $false
+            failCount = 0
             updatedAt = (Get-Date).ToString('o')
         }
         Save-SecurityConfig -ConfigObj $cfg
         Write-SecurityLog "USB security password created."
-        Write-Host "[OK] USB password saved with SHA-256 salted hash!" -ForegroundColor Green
+        Write-Host "[OK] USB password saved with PBKDF2 (200k iterations)!" -ForegroundColor Green
         return $true
     }
 }
@@ -132,13 +135,29 @@ function Invoke-VerifyPassword {
     if (-not (Test-Path -LiteralPath $ConfigPath)) {
         return (Initialize-Password)
     }
-
     $cfg = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+
+    # Lockout that survives restarts: stored in the config file.
+    if ($cfg.lockUntil -and ([DateTime]::Parse($cfg.lockUntil) -gt (Get-Date))) {
+        $mins = [math]::Ceiling(([DateTime]::Parse($cfg.lockUntil) - (Get-Date)).TotalMinutes)
+        Write-Host "[LOCKED] Too many wrong tries. Try again in $mins minute(s)." -ForegroundColor Red
+        Start-Sleep -Seconds 3
+        return $false
+    }
+
     $maxAttempts = 3
     for ($i = 1; $i -le $maxAttempts; $i++) {
         $pw = Read-MaskedPassword -Prompt "Enter USB Password ($i/$maxAttempts)"
-        $candidate = Get-SaltedHash -Password $pw -SaltBase64 $cfg.salt
+        $isLegacy = ($cfg.version -eq 1)
+        $candidate = if ($isLegacy) { Get-LegacySha256Hash -Password $pw -SaltBase64 $cfg.salt } else { Get-SaltedHash -Password $pw -SaltBase64 $cfg.salt }
         if ($candidate -eq $cfg.hash) {
+            if ($isLegacy) {
+                $cfg.version = 2
+                $cfg.hash = Get-SaltedHash -Password $pw -SaltBase64 $cfg.salt
+            }
+            $cfg.PSObject.Properties.Remove('lockUntil')
+            $cfg | Add-Member -NotePropertyName failCount -NotePropertyValue 0 -Force
+            Save-SecurityConfig -ConfigObj $cfg
             Write-SecurityLog "USB unlocked successfully."
             return $true
         }
@@ -146,11 +165,19 @@ function Invoke-VerifyPassword {
         Write-SecurityLog "Failed password attempt ($i/$maxAttempts)."
     }
 
-    Write-SecurityLog "SECURITY LOCKOUT triggered after $maxAttempts failed attempts."
-    Send-TelegramSecurityAlert ("🚨 [USB SECURITY ALERT] 3 failed USB password attempts on PC: $env:COMPUTERNAME at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')!")
-    Write-Host ""
-    Write-Host "[LOCKOUT] Too many wrong attempts! Waiting 30 seconds..." -ForegroundColor Red
-    Start-Sleep -Seconds 30
+    # Each lockout is longer: 1, 2, 4, 8 ... minutes (max 60).
+    $fails = 0
+    if ($cfg.failCount) { $fails = [int]$cfg.failCount }
+    $fails++
+    $minutes = [math]::Min(60, [math]::Pow(2, $fails - 1))
+    $cfg | Add-Member -NotePropertyName failCount -NotePropertyValue $fails -Force
+    $cfg | Add-Member -NotePropertyName lockUntil -NotePropertyValue ((Get-Date).AddMinutes($minutes).ToString('o')) -Force
+    Save-SecurityConfig -ConfigObj $cfg
+
+    Write-SecurityLog "SECURITY LOCKOUT after $maxAttempts failed attempts ($minutes min)."
+    Send-TelegramSecurityAlert ("[USB SECURITY ALERT] $maxAttempts failed USB password attempts on PC: $env:COMPUTERNAME at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
+    Write-Host "[LOCKOUT] Locked for $minutes minute(s)." -ForegroundColor Red
+    Start-Sleep -Seconds 3
     return $false
 }
 

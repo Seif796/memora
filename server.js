@@ -72,7 +72,21 @@ function updateEnv(updates) {
 loadEnv();
 
 const PORT = Number(process.env.PORT) || 3000;
-const SYNC_KEY = process.env.SYNC_KEY || 'memora-sync';
+// SECURITY: no default key. A public default lets anyone overwrite the database via /api/sync.
+const SYNC_KEY = process.env.SYNC_KEY || '';
+if (SYNC_KEY.length < 16) {
+    console.error('FATAL: set SYNC_KEY in .env to a random string of at least 16 characters.');
+    process.exit(1);
+}
+
+// Constant-time check of the x-sync-key header.
+function hasValidSyncKey(req) {
+    const given = Buffer.from(String(req.headers['x-sync-key'] || ''));
+    const real = Buffer.from(SYNC_KEY);
+    return given.length === real.length && crypto.timingSafeEqual(given, real);
+}
+
+const PHONE_URL_FILE = path.join(__dirname, 'Secert', 'phone-url.txt');
 const REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/Seif796/memora/main/version.json';
 const REMOTE_TARBALL_URL = 'https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz';
 
@@ -88,7 +102,7 @@ function saveAndSync(data) {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'x-sync-key': process.env.SYNC_KEY || SYNC_KEY
+                'x-sync-key': SYNC_KEY
             },
             body: JSON.stringify({ db: data })
         }).catch(() => {});
@@ -173,6 +187,13 @@ function getAuthUser(req) {
 
     const user = data.users.find((u) => u.id === session.userId);
     return user ? publicUser(user) : null;
+}
+
+// /api/receive/* needs a logged-in user OR the shared sync key (for the laptop/USB scripts).
+function requireReceiveAuth(req, res) {
+    if (getAuthUser(req) || hasValidSyncKey(req)) return true;
+    sendJson(res, 401, { error: 'Unauthorized' });
+    return false;
 }
 
 function getLocalVersion() {
@@ -298,6 +319,8 @@ function startUsbCollector() {
 const securityAlertsCooldown = new Map();
 const failedLoginTracker = new Map();
 const blockedIps = new Map();
+// OTP brute-force limit: 5 wrong tries per phone, then the code is burned.
+const otpAttempts = new Map();
 
 function getClientIp(req) {
     const fwd = req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || '';
@@ -421,9 +444,8 @@ const server = http.createServer(async (req, res) => {
             const deviceName = String(body.deviceName || 'Unknown PC').trim();
             const userName = String(body.userName || 'Unknown User').trim();
 
-            const phoneUrlFile = path.join(__dirname, 'Secert', 'phone-url.txt');
-            if (!body.direct && fs.existsSync(phoneUrlFile)) {
-                const phoneUrl = fs.readFileSync(phoneUrlFile, 'utf8').trim().replace(/\/+$/, '');
+            if (!body.direct && fs.existsSync(PHONE_URL_FILE)) {
+                const phoneUrl = fs.readFileSync(PHONE_URL_FILE, 'utf8').trim().replace(/\/+$/, '');
                 if (phoneUrl) {
                     try {
                         const fwd = await fetch(`${phoneUrl}/api/device/request-approval`, {
@@ -450,10 +472,13 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/device/status') {
         const requestId = url.searchParams.get('id') || '';
-        const via = url.searchParams.get('via') || '';
-        if (via) {
+        // SECURITY: only forward to the phone URL saved on this server, never a URL from the request.
+        const via = (url.searchParams.get('via') || '').replace(/\/+$/, '');
+        let savedPhone = '';
+        try { savedPhone = fs.readFileSync(PHONE_URL_FILE, 'utf8').trim().replace(/\/+$/, ''); } catch {}
+        if (via && savedPhone && via === savedPhone) {
             try {
-                const fwd = await fetch(`${via}/api/device/status?id=${encodeURIComponent(requestId)}`, {
+                const fwd = await fetch(`${savedPhone}/api/device/status?id=${encodeURIComponent(requestId)}`, {
                     signal: AbortSignal.timeout(4000)
                 });
                 if (fwd.ok) return sendJson(res, 200, await fwd.json());
@@ -463,6 +488,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/api/receive/sync') {
+        if (!requireReceiveAuth(req, res)) return;
         try {
             const files = await syncReceiveFolder();
             return sendJson(res, 200, { ok: true, files });
@@ -472,21 +498,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/receive/list') {
+        if (!requireReceiveAuth(req, res)) return;
         const rxDir = path.join(__dirname, 'Receive');
         fs.mkdirSync(rxDir, { recursive: true });
         return sendJson(res, 200, { files: fs.readdirSync(rxDir) });
     }
 
     if (req.method === 'GET' && pathname === '/api/receive/pending') {
+        if (!requireReceiveAuth(req, res)) return;
         const flagPath = path.join(__dirname, 'Secert', 'pending-laptop-receive.txt');
         return sendJson(res, 200, { pending: fs.existsSync(flagPath), source: getReceiveSource() });
     }
 
     if (req.method === 'GET' && pathname === '/api/receive/source') {
+        if (!requireReceiveAuth(req, res)) return;
         return sendJson(res, 200, { source: getReceiveSource() });
     }
 
     if (req.method === 'POST' && pathname === '/api/receive/ack') {
+        if (!requireReceiveAuth(req, res)) return;
         const flagPath = path.join(__dirname, 'Secert', 'pending-laptop-receive.txt');
         let chatId = '';
         if (fs.existsSync(flagPath)) {
@@ -496,15 +526,16 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req).catch(() => ({}));
         const count = body.count || 0;
         const source = body.source || 'GitHub';
-        const target = body.target || 'Desktop\\New';
+        const target = body.target || 'USB\\Receive';
         sendTelegramMessage(
-            `تمام! تم مسح القديم وتحميل ${count} ملف/فولدر من ${source} في ${target} على اللابتوب بنجاح.`,
+            `تمام! تم مسح القديم وتحميل ${count} ملف/فولدر من ${source} في ${target} بنجاح.`,
             chatId || null
         ).catch(() => {});
         return sendJson(res, 200, { ok: true });
     }
 
     if (req.method === 'GET' && pathname === '/api/receive/archive') {
+        if (!requireReceiveAuth(req, res)) return;
         try {
             const tmp = path.join(os.tmpdir(), `memora-rx-out-${Date.now()}.tar.gz`);
             fs.mkdirSync(path.join(__dirname, 'Receive'), { recursive: true });
@@ -518,8 +549,7 @@ const server = http.createServer(async (req, res) => {
             const buf = fs.readFileSync(tmp);
             fs.unlink(tmp, () => {});
             res.writeHead(200, {
-                'Content-Type': 'application/gzip',
-                'Access-Control-Allow-Origin': '*'
+                'Content-Type': 'application/gzip'
             });
             return res.end(buf);
         } catch (err) {
@@ -528,7 +558,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/api/sync') {
-        if ((req.headers['x-sync-key'] || '') !== SYNC_KEY) {
+        if (!hasValidSyncKey(req)) {
             reportSecurityEvent(req, 'Invalid Sync Key', 'Attempted /api/sync with invalid x-sync-key');
             return sendJson(res, 403, { error: 'Invalid sync key' });
         }
@@ -704,7 +734,18 @@ const server = http.createServer(async (req, res) => {
             if (!otpEntry || otpEntry.expiresAt < Date.now()) {
                 return sendJson(res, 400, { error: 'Verification code expired or not found' });
             }
+
+            const tries = otpAttempts.get(phone) || 0;
+            if (tries >= 5) {
+                data.otps = data.otps.filter((o) => o.phone !== phone);
+                db.writeDb(data);
+                otpAttempts.delete(phone);
+                reportSecurityEvent(req, 'OTP Brute-Force', `5 failed OTP attempts for phone ${phone}`, { blockMinutes: 10 });
+                return sendJson(res, 429, { error: 'Too many attempts. Request a new code.' });
+            }
+
             if (otpEntry.code !== code) {
+                otpAttempts.set(phone, tries + 1);
                 reportSecurityEvent(req, 'Invalid OTP Attempt', `Wrong OTP submitted for phone ${phone}`);
                 return sendJson(res, 401, { error: 'Incorrect verification code' });
             }
@@ -713,6 +754,7 @@ const server = http.createServer(async (req, res) => {
             if (!user) return sendJson(res, 404, { error: 'User not found' });
 
             data.otps = data.otps.filter((o) => o.phone !== phone);
+            otpAttempts.delete(phone);
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
             saveAndSync(data);

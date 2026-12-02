@@ -1,4 +1,4 @@
 {
-  "version": "2.0.3",
-  "notes": "Route device approval through active Phone Server when available so Approve unlocks Memora.exe immediately."
+  "version": "2.0.4",
+  "notes": "Security fixes (SYNC_KEY, /api/receive auth, SSRF guard, OTP brute-force limit, intrusion alerts) and portable USB-only storage."
 }

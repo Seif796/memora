@@ -22,6 +22,7 @@ while ($true) {
                 $tmp = Join-Path $env:TEMP ("memora-rx-" + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + ".tar.gz")
                 Invoke-WebRequest -Uri "https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz" -OutFile $tmp -UseBasicParsing
                 $rxDir = Join-Path $root "Receive"
+                if (Test-Path $rxDir) { Copy-Item $rxDir (Join-Path $root "Receive.bak") -Recurse -Force }
                 New-Item -ItemType Directory -Path $rxDir -Force | Out-Null
                 tar -xzf $tmp --strip-components=1 -C $root memora-main/Receive
                 Remove-Item $tmp -Force

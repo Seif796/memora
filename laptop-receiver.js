@@ -6,12 +6,22 @@ const { execFileSync } = require('node:child_process');
 
 const PHONE_URL_FILE = path.join(__dirname, 'Secert', 'phone-url.txt');
 
+function loadSyncKey() {
+    if (process.env.SYNC_KEY) return process.env.SYNC_KEY.trim();
+    for (const p of [path.join(__dirname, 'Secert', '.env'), path.join(__dirname, '.env')]) {
+        if (!fs.existsSync(p)) continue;
+        const lines = fs.readFileSync(p, 'utf8').split(/\r?\n/);
+        for (const line of lines) {
+            const m = line.match(/^\s*SYNC_KEY\s*=\s*(.+)$/);
+            if (m) return m[1].trim().replace(/^["']|["']$/g, '');
+        }
+    }
+    return '';
+}
+
 function getDesktopNewDir() {
-    const oneDriveDesktop = path.join(os.homedir(), 'OneDrive', 'Desktop');
-    const baseDesktop = fs.existsSync(oneDriveDesktop)
-        ? oneDriveDesktop
-        : path.join(os.homedir(), 'Desktop');
-    return path.join(baseDesktop, 'New');
+    // Everything stays on the flash drive: <USB>\Received
+    return path.join(__dirname, 'Received');
 }
 
 function ask(question) {
@@ -25,8 +35,7 @@ function ask(question) {
 }
 
 async function downloadFromGitHub(destDir) {
-    console.log('Clearing Desktop\\New and downloading all files from GitHub...');
-    fs.rmSync(destDir, { recursive: true, force: true });
+    console.log('Downloading latest files to USB Received folder from GitHub...');
     fs.mkdirSync(destDir, { recursive: true });
 
     const url = `https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz?t=${Date.now()}`;
@@ -41,13 +50,14 @@ async function downloadFromGitHub(destDir) {
     return fs.readdirSync(destDir).length;
 }
 
-async function downloadFromPhone(destDir, phoneUrl) {
-    console.log(`Clearing Desktop\\New and downloading all files from Server Mobile (${phoneUrl})...`);
-    fs.rmSync(destDir, { recursive: true, force: true });
+async function downloadFromPhone(destDir, phoneUrl, syncKey) {
+    console.log(`Downloading files to USB Received folder from Server Mobile (${phoneUrl})...`);
     fs.mkdirSync(destDir, { recursive: true });
 
-    const res = await fetch(`${phoneUrl}/api/receive/archive`);
-    if (!res.ok) throw new Error('Failed to download from Server Mobile');
+    const res = await fetch(`${phoneUrl}/api/receive/archive`, {
+        headers: { 'x-sync-key': syncKey }
+    });
+    if (!res.ok) throw new Error(`Failed to download from Server Mobile (HTTP ${res.status})`);
 
     const tmp = path.join(os.tmpdir(), `memora-phone-${Date.now()}.tar.gz`);
     fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
@@ -58,7 +68,10 @@ async function downloadFromPhone(destDir, phoneUrl) {
 }
 
 async function main() {
-    const destDir = getDesktopNewDir();
+    let destDir = getDesktopNewDir();
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    destDir = path.join(destDir, stamp);
+    const syncKey = loadSyncKey();
 
     let savedPhoneUrl = '';
     if (fs.existsSync(PHONE_URL_FILE)) {
@@ -77,7 +90,10 @@ async function main() {
     let botChoice = '';
     if (savedPhoneUrl) {
         try {
-            const res = await fetch(`${savedPhoneUrl}/api/receive/source`, { signal: AbortSignal.timeout(5000) });
+            const res = await fetch(`${savedPhoneUrl}/api/receive/source`, {
+                headers: { 'x-sync-key': syncKey },
+                signal: AbortSignal.timeout(5000)
+            });
             if (res.ok) {
                 const data = await res.json();
                 botChoice = data.source || '';
@@ -108,17 +124,20 @@ async function main() {
     }
 
     const count = finalChoice === 'phone'
-        ? await downloadFromPhone(destDir, savedPhoneUrl)
+        ? await downloadFromPhone(destDir, savedPhoneUrl, syncKey)
         : await downloadFromGitHub(destDir);
 
     const sourceLabel = finalChoice === 'phone' ? 'Server Mobile' : 'GitHub';
-    console.log(`Tamam! Placed ${count} item(s) in: ${destDir}`);
+    console.log(`Tamam! Placed ${count} item(s) on USB in: ${destDir}`);
 
     if (savedPhoneUrl) {
         await fetch(`${savedPhoneUrl}/api/receive/ack`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ count, source: sourceLabel, target: 'Desktop\\New' })
+            headers: {
+                'Content-Type': 'application/json',
+                'x-sync-key': syncKey
+            },
+            body: JSON.stringify({ count, source: sourceLabel, target: 'USB\\Received' })
         }).catch(() => {});
     }
 }
