@@ -4,7 +4,7 @@ color 0E
 
 :detect_usb
 set "USB_ROOT="
-for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "$d=[System.IO.DriveInfo]::GetDrives()|Where-Object{$_.DriveType -eq 'Removable' -and $_.IsReady}|Select-Object -First 1 -ExpandProperty Name; if($d){Write-Output $d}"`) do set "USB_ROOT=%%D"
+for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "foreach($d in [System.IO.DriveInfo]::GetDrives()){if($d.DriveType -eq 'Removable' -and $d.IsReady){$d.Name; break}}"`) do set "USB_ROOT=%%D"
 
 if not defined USB_ROOT (
     cls

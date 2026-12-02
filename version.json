@@ -1,4 +1,4 @@
 {
-  "version": "2.0.5",
-  "notes": "Added Hide ALL (Option 7) and Restore ALL (Option 8) to Memora USB Security Vault."
+  "version": "2.0.6",
+  "notes": "Fix USB drive detection in 2-Update-USB-From-GitHub.bat (cmd.exe pipe escaping)."
 }
