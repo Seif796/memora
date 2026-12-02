@@ -1,4 +1,4 @@
 {
-  "version": "2.0.6",
-  "notes": "Fix USB drive detection in 2-Update-USB-From-GitHub.bat (cmd.exe pipe escaping)."
+  "version": "2.0.7",
+  "notes": "Fix CRLF line endings on all .bat files and fix USB detection in 2-Update-USB-From-GitHub.bat."
 }

@@ -4,7 +4,11 @@ color 0E
 
 :detect_usb
 set "USB_ROOT="
-for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "foreach($d in [System.IO.DriveInfo]::GetDrives()){if($d.DriveType -eq 'Removable' -and $d.IsReady){$d.Name; break}}"`) do set "USB_ROOT=%%D"
+powershell -NoProfile -Command "foreach($d in [System.IO.DriveInfo]::GetDrives()){if($d.DriveType -eq 'Removable' -and $d.IsReady){$d.Name; break}}" > "%TEMP%\memora_usb_root.txt" 2>nul
+if exist "%TEMP%\memora_usb_root.txt" (
+    set /p USB_ROOT=<"%TEMP%\memora_usb_root.txt"
+    del "%TEMP%\memora_usb_root.txt" >nul 2>&1
+)
 
 if not defined USB_ROOT (
     cls
