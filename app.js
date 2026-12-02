@@ -74,16 +74,21 @@ const placeInput = document.getElementById('place-name');
 const latInput = document.getElementById('task-lat');
 const lngInput = document.getElementById('task-lng');
 const radiusInput = document.getElementById('task-radius');
+const dueInput = document.getElementById('task-due');
 
 const taskList = document.getElementById('task-list');
 const totalCount = document.getElementById('total-count');
 const doneCount = document.getElementById('done-count');
+const activeCount = document.getElementById('active-count');
+const overdueCount = document.getElementById('overdue-count');
+const percentCount = document.getElementById('percent-count');
 const alertBox = document.getElementById('alert-box');
 
 const enablePermsBtn = document.getElementById('enable-perms-btn');
 const useMyLocBtn = document.getElementById('use-my-loc-btn');
 const quickAddBtn = document.getElementById('quick-add-btn');
 const filterBtns = document.querySelectorAll('.filter-btn');
+const searchInput = document.getElementById('search-input');
 
 const locDot = document.getElementById('loc-dot');
 const locStatus = document.getElementById('loc-status');
@@ -96,6 +101,7 @@ let currentUser = null;
 let pendingOtpPhone = '';
 let tasks = [];
 let currentFilter = 'all';
+let searchText = '';
 let userCoords = null;
 let watchId = null;
 
@@ -267,6 +273,7 @@ async function localApi(path, options = {}) {
             lat: typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : null,
             lng: typeof body.lng === 'number' && Number.isFinite(body.lng) ? body.lng : null,
             radius: parseInt(body.radius, 10) || 200,
+            dueAt: body.dueAt || null,
             done: false,
             notified: false
         };
@@ -798,12 +805,26 @@ async function loadTasks() {
     renderTasks();
 }
 
+function updateStats() {
+    const total = tasks.length;
+    const done = tasks.filter((t) => t.done).length;
+    const now = Date.now();
+    const overdue = tasks.filter((t) => !t.done && t.dueAt && Date.parse(t.dueAt) < now).length;
+    activeCount.textContent = total - done;
+    overdueCount.textContent = overdue;
+    percentCount.textContent = total ? `${Math.round((done / total) * 100)}%` : '0%';
+}
+
 function renderTasks() {
     taskList.innerHTML = '';
 
     const filtered = tasks.filter((task) => {
-        if (currentFilter === 'active') return !task.done;
-        if (currentFilter === 'done') return task.done;
+        if (currentFilter === 'active' && task.done) return false;
+        if (currentFilter === 'done' && !task.done) return false;
+        if (searchText) {
+            const hay = `${task.title || ''} ${task.note || ''} ${task.placeName || ''}`.toLowerCase();
+            if (!hay.includes(searchText)) return false;
+        }
         return true;
     });
 
@@ -885,6 +906,15 @@ function renderTasks() {
 
             card.append(top, title, note);
 
+            if (task.dueAt) {
+                const due = document.createElement('div');
+                due.className = 'due-meta';
+                const dueMs = Date.parse(task.dueAt);
+                if (!task.done && dueMs < Date.now()) due.classList.add('overdue');
+                due.textContent = `Due: ${new Date(dueMs).toLocaleString()}`;
+                card.append(due);
+            }
+
             if (task.lat !== null && task.lng !== null) {
                 const meta = document.createElement('div');
                 meta.className = 'location-meta';
@@ -898,6 +928,7 @@ function renderTasks() {
 
     totalCount.textContent = tasks.length;
     doneCount.textContent = tasks.filter((t) => t.done).length;
+    updateStats();
 }
 
 taskForm.addEventListener('submit', async (e) => {
@@ -919,7 +950,8 @@ taskForm.addEventListener('submit', async (e) => {
                 placeName: placeInput.value.trim(),
                 lat: hasCoords ? parseFloat(latVal) : null,
                 lng: hasCoords ? parseFloat(lngVal) : null,
-                radius: parseInt(radiusInput.value, 10) || 200
+                radius: parseInt(radiusInput.value, 10) || 200,
+                dueAt: dueInput.value ? new Date(dueInput.value).toISOString() : null
             })
         });
 
@@ -974,6 +1006,121 @@ filterBtns.forEach((btn) => {
         renderTasks();
     });
 });
+
+function exportTasks() {
+    const out = tasks.map((t) => ({
+        title: t.title,
+        note: t.note || '',
+        placeName: t.placeName || '',
+        lat: t.lat,
+        lng: t.lng,
+        radius: t.radius || 200,
+        done: Boolean(t.done),
+        dueAt: t.dueAt || null
+    }));
+    const blob = new Blob([JSON.stringify({ app: 'memora', version: 1, tasks: out }, null, 2)], { type: 'application/json' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `memora-tasks-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+async function importTasks(file) {
+    let parsed;
+    try {
+        parsed = JSON.parse(await file.text());
+    } catch {
+        showBanner('That file is not valid JSON');
+        return;
+    }
+    const list = Array.isArray(parsed) ? parsed : parsed && parsed.tasks;
+    if (!Array.isArray(list)) {
+        showBanner('No tasks found in that file');
+        return;
+    }
+
+    let added = 0;
+    for (const item of list.slice(0, 50)) {
+        const title = String((item && item.title) || '').trim().slice(0, 200);
+        if (!title) continue;
+        try {
+            const data = await api('/api/tasks', {
+                method: 'POST',
+                body: JSON.stringify({
+                    title,
+                    note: String(item.note || '').slice(0, 1000),
+                    placeName: String(item.placeName || '').slice(0, 200),
+                    lat: typeof item.lat === 'number' ? item.lat : null,
+                    lng: typeof item.lng === 'number' ? item.lng : null,
+                    radius: parseInt(item.radius, 10) || 200,
+                    dueAt: item.dueAt || null,
+                    silent: true
+                })
+            });
+            let task = data.task;
+            if (item.done === true) {
+                const res = await api(`/api/tasks/${task.id}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ done: true })
+                });
+                task = res.task;
+            }
+            tasks.unshift(task);
+            added += 1;
+        } catch {
+            // skip a bad item, keep going
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    renderTasks();
+    showBanner(`Imported ${added} task(s)`);
+}
+
+document.getElementById('export-btn').addEventListener('click', exportTasks);
+document.getElementById('import-btn').addEventListener('click', () => {
+    document.getElementById('import-file').click();
+});
+document.getElementById('import-file').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) await importTasks(file);
+    e.target.value = '';
+});
+
+function applyTheme(theme) {
+    document.body.classList.toggle('light', theme === 'light');
+    const btn = document.getElementById('theme-btn');
+    if (btn) btn.textContent = theme === 'light' ? 'Dark' : 'Light';
+}
+applyTheme(localStorage.getItem('memora_theme') || 'dark');
+document.getElementById('theme-btn').addEventListener('click', () => {
+    const next = document.body.classList.contains('light') ? 'dark' : 'light';
+    localStorage.setItem('memora_theme', next);
+    applyTheme(next);
+});
+
+searchInput.addEventListener('input', () => {
+    searchText = searchInput.value.trim().toLowerCase();
+    renderTasks();
+});
+
+const dueAlerted = new Set();
+setInterval(() => {
+    if (!currentUser) return;
+    const now = Date.now();
+    tasks.forEach((task) => {
+        if (task.done || !task.dueAt || dueAlerted.has(task.id)) return;
+        if (Date.parse(task.dueAt) > now) return;
+        dueAlerted.add(task.id);
+        showBanner(`Reminder: ${task.title}`);
+        if ('Notification' in window && Notification.permission === 'granted') {
+            new Notification('Memora - Reminder', { body: task.title });
+        }
+    });
+    updateStats();
+}, 30000);
 
 async function init() {
     checkForUpdates();

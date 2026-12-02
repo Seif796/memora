@@ -8,7 +8,7 @@
     <link rel="icon" type="image/png" href="favicon.png">
     <link rel="apple-touch-icon" href="favicon.png">
     <link rel="manifest" href="manifest.json">
-    <link rel="stylesheet" href="index.css?v=6">
+    <link rel="stylesheet" href="index.css?v=7">
 </head>
 <body>
     <main class="app">
@@ -29,7 +29,9 @@
 
             <div id="user-bar" class="user-bar hidden">
                 <span id="user-greeting" class="user-name"></span>
+                <a id="google-link" class="btn-secondary link-btn" href="https://calendar.google.com" target="_blank" rel="noopener noreferrer">Google</a>
                 <button type="button" id="admin-toggle-btn" class="btn-secondary hidden">Control Panel</button>
+                <button type="button" id="theme-btn" class="btn-secondary" title="Dark / Light">Light</button>
                 <button type="button" id="signout-btn" class="btn-secondary">Sign Out</button>
             </div>
         </header>
@@ -122,6 +124,18 @@
                     <span id="done-count">0</span>
                     <small>Done</small>
                 </div>
+                <div class="stat-pill">
+                    <span id="active-count">0</span>
+                    <small>Active</small>
+                </div>
+                <div class="stat-pill">
+                    <span id="overdue-count">0</span>
+                    <small>Overdue</small>
+                </div>
+                <div class="stat-pill accent">
+                    <span id="percent-count">0%</span>
+                    <small>Done rate</small>
+                </div>
             </section>
 
             <section class="permissions-bar card-surface">
@@ -187,6 +201,10 @@
                         >
                     </div>
 
+                    <div class="form-row">
+                        <input id="task-due" type="datetime-local" title="Remind me at (optional)">
+                    </div>
+
                     <div class="form-actions">
                         <button type="button" id="use-my-loc-btn" class="btn-secondary">
                             Use My Current Location
@@ -199,12 +217,16 @@
             <div id="alert-box" class="alert-box hidden"></div>
 
             <section class="toolbar">
+                <input id="search-input" class="search-input" type="search" placeholder="Search tasks..." autocomplete="off">
                 <div class="filters">
                     <button type="button" class="filter-btn active" data-filter="all">All</button>
                     <button type="button" class="filter-btn" data-filter="active">Active</button>
                     <button type="button" class="filter-btn" data-filter="done">Done</button>
                 </div>
                 <button type="button" id="quick-add-btn" class="btn-secondary">Add New Task</button>
+                <button type="button" id="export-btn" class="btn-secondary">Export</button>
+                <button type="button" id="import-btn" class="btn-secondary">Import</button>
+                <input id="import-file" type="file" accept="application/json,.json" class="hidden">
             </section>
 
             <section id="admin-panel" class="admin-panel card-surface hidden">
@@ -269,6 +291,6 @@
         </div>
     </main>
 
-    <script src="app.js?v=6"></script>
+    <script src="app.js?v=7"></script>
 </body>
 </html>

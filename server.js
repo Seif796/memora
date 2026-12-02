@@ -953,6 +953,12 @@ const server = http.createServer(async (req, res) => {
                 const title = String(body.title || '').trim();
                 if (!title) return sendJson(res, 400, { error: 'Task title is required' });
 
+                let dueAt = null;
+                if (body.dueAt) {
+                    const dueMs = Date.parse(body.dueAt);
+                    if (Number.isFinite(dueMs)) dueAt = new Date(dueMs).toISOString();
+                }
+
                 const data = db.readDb();
                 const newTask = {
                     id: Date.now(),
@@ -963,6 +969,8 @@ const server = http.createServer(async (req, res) => {
                     lat: typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : null,
                     lng: typeof body.lng === 'number' && Number.isFinite(body.lng) ? body.lng : null,
                     radius: parseInt(body.radius, 10) || 200,
+                    dueAt,
+                    reminded: false,
                     done: false,
                     notified: false,
                     createdAt: new Date().toISOString()
@@ -972,9 +980,11 @@ const server = http.createServer(async (req, res) => {
                 saveAndSync(data);
 
                 const placeLabel = newTask.placeName ? `\nPlace: ${newTask.placeName}` : '';
-                sendTelegramMessage(
-                    `New Task Added\nUser: ${user.username}\nTask: ${newTask.title}${placeLabel}`
-                ).catch(() => {});
+                if (body.silent !== true) {
+                    sendTelegramMessage(
+                        `New Task Added\nUser: ${user.username}\nTask: ${newTask.title}${placeLabel}`
+                    ).catch(() => {});
+                }
 
                 return sendJson(res, 201, { task: newTask });
             } catch (err) {
@@ -993,7 +1003,14 @@ const server = http.createServer(async (req, res) => {
                 try {
                     const body = await readBody(req);
                     if (typeof body.done === 'boolean') task.done = body.done;
-                    if (typeof body.notified === 'boolean') task.notified = body.notified;
+                    if (typeof body.notified === 'boolean') {
+                        const justArrived = body.notified === true && !task.notified;
+                        task.notified = body.notified;
+                        if (justArrived) {
+                            const place = task.placeName ? `\nPlace: ${task.placeName}` : '';
+                            sendTelegramMessage(`You are near a task place\nTask: ${task.title}${place}`).catch(() => {});
+                        }
+                    }
                     db.writeDb(data);
                     return sendJson(res, 200, { task });
                 } catch (err) {
@@ -1025,6 +1042,72 @@ function getLocalIPs() {
     return ips;
 }
 
+function checkDueReminders() {
+    try {
+        const data = db.readDb();
+        const now = Date.now();
+        let changed = false;
+        for (const task of data.tasks) {
+            if (task.done || task.reminded || !task.dueAt) continue;
+            if (Date.parse(task.dueAt) > now) continue;
+            task.reminded = true;
+            changed = true;
+            const owner = data.users.find((u) => u.id === task.userId);
+            const place = task.placeName ? `\nPlace: ${task.placeName}` : '';
+            sendTelegramMessage(
+                `Reminder\nUser: ${owner ? owner.username : 'unknown'}\nTask: ${task.title}${place}`
+            ).catch(() => {});
+        }
+        if (changed) db.writeDb(data);
+    } catch (err) {
+        console.error('[Reminders]', err.message);
+    }
+}
+
+const SUMMARY_FLAG_FILE = path.join(__dirname, 'Secert', 'summary-last.txt');
+
+function checkDailySummary() {
+    try {
+        if (process.env.DAILY_SUMMARY !== 'true') return;
+        const sendHour = Number(process.env.SUMMARY_HOUR || 8);
+        const tz = process.env.SUMMARY_TZ || 'Africa/Cairo';
+        const fmt = new Intl.DateTimeFormat('en-CA', {
+            timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false
+        });
+        const dayKey = (ms) => {
+            const p = fmt.formatToParts(new Date(ms));
+            const g = (t) => p.find((x) => x.type === t).value;
+            return `${g('year')}-${g('month')}-${g('day')}`;
+        };
+        const nowParts = fmt.formatToParts(new Date());
+        const hourNow = Number(nowParts.find((x) => x.type === 'hour').value) % 24;
+        if (hourNow < sendHour) return;
+
+        const today = dayKey(Date.now());
+        let last = '';
+        try { last = fs.readFileSync(SUMMARY_FLAG_FILE, 'utf8').trim(); } catch {}
+        if (last === today) return;
+        fs.mkdirSync(path.dirname(SUMMARY_FLAG_FILE), { recursive: true });
+        fs.writeFileSync(SUMMARY_FLAG_FILE, today, 'utf8');
+
+        const data = db.readDb();
+        const lines = [`Memora daily summary (${today})`];
+        for (const user of data.users) {
+            const open = data.tasks.filter((t) => t.userId === user.id && !t.done);
+            if (open.length === 0) continue;
+            const overdue = open.filter((t) => t.dueAt && Date.parse(t.dueAt) < Date.now() && dayKey(Date.parse(t.dueAt)) !== today).length;
+            const dueToday = open.filter((t) => t.dueAt && dayKey(Date.parse(t.dueAt)) === today).length;
+            lines.push(`\n${user.username}: ${open.length} open, ${overdue} overdue, ${dueToday} due today`);
+            open.slice(0, 5).forEach((t) => lines.push(`- ${t.title}`));
+            if (open.length > 5) lines.push(`...and ${open.length - 5} more`);
+        }
+        if (lines.length === 1) lines.push('\nNo open tasks. Nice.');
+        sendTelegramMessage(lines.join('\n').slice(0, 3500)).catch(() => {});
+    } catch (err) {
+        console.error('[Summary]', err.message);
+    }
+}
+
 server.listen(PORT, '0.0.0.0', () => {
     const { version } = getLocalVersion();
     console.log(`Memora v${version} running at http://localhost:${PORT}`);
@@ -1032,6 +1115,8 @@ server.listen(PORT, '0.0.0.0', () => {
         console.log(`Network access: http://${ip}:${PORT}`);
     });
     initTelegramBot();
+    setInterval(checkDueReminders, 30 * 1000);
+    setInterval(checkDailySummary, 5 * 60 * 1000);
     startUsbCollector();
     syncReceiveFolder().then((files) => {
         console.log(`[Receive] Synced ${files.length} item(s) into Receive/`);

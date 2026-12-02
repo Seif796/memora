@@ -1,4 +1,4 @@
 {
-  "version": "2.0.9",
-  "notes": "Prevent duplicate Telegram update processing and add DISABLE_TELEGRAM_POLLING send-only option."
+  "version": "2.1.0",
+  "notes": "Features 1-9: Google link, task search, stats, light/dark theme, UI polish, proximity Telegram alerts, export/import, time reminders, and daily summary (no Google Cloud)."
 }
