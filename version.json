@@ -1,4 +1,4 @@
 {
-  "version": "2.1.2",
-  "notes": "Renamed 0-Start-All.bat to Start-All-Memora.bat to match documentation."
+  "version": "2.1.3",
+  "notes": "Removed static update-success-badge banner from index.html."
 }
