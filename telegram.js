@@ -12,6 +12,8 @@ const RX_SOURCE_FILE = path.join(__dirname, 'Secert', 'receive-source.txt');
 let cachedChatId = process.env.TELEGRAM_CHAT_ID || (fs.existsSync(CHAT_ID_FILE) ? fs.readFileSync(CHAT_ID_FILE, 'utf8').trim() : '');
 let lastUpdateOffset = 0;
 let isPolling = false;
+let botInitialized = false;
+const processedUpdateIds = new Set();
 const deviceApprovals = new Map();
 
 function saveChatId(id) {
@@ -148,7 +150,13 @@ async function handleBotCommands() {
         if (!data || !data.ok || !Array.isArray(data.result)) return;
 
         for (const update of data.result) {
-            lastUpdateOffset = update.update_id + 1;
+            lastUpdateOffset = Math.max(lastUpdateOffset, update.update_id + 1);
+            if (processedUpdateIds.has(update.update_id)) continue;
+            processedUpdateIds.add(update.update_id);
+            if (processedUpdateIds.size > 500) {
+                const firstId = processedUpdateIds.values().next().value;
+                processedUpdateIds.delete(firstId);
+            }
 
             if (update.callback_query) {
                 const cb = update.callback_query;
@@ -454,7 +462,12 @@ function syncBotCommandsMenu() {
 }
 
 function initTelegramBot() {
-    if (!getBotToken()) return;
+    if (!getBotToken() || botInitialized) return;
+    botInitialized = true;
+    if (process.env.DISABLE_TELEGRAM_POLLING === 'true') {
+        console.log('[Telegram] Polling disabled (send-only mode).');
+        return;
+    }
     console.log('[Telegram] Bot polling started.');
     syncBotCommandsMenu();
     if (fs.existsSync(UPDATED_FLAG_FILE)) {

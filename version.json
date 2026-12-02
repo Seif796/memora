@@ -1,4 +1,4 @@
 {
-  "version": "2.0.8",
-  "notes": "Auto force-logout & reload on 3+ failed web logins (including localhost) with Telegram alert, plus Termux SYNC_KEY & WhatsApp OTP setup."
+  "version": "2.0.9",
+  "notes": "Prevent duplicate Telegram update processing and add DISABLE_TELEGRAM_POLLING send-only option."
 }
