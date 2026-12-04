@@ -185,8 +185,8 @@ async function localApi(path, options = {}) {
         const phone = String(body.phone || '').trim();
         const password = String(body.password || '');
 
-        if (!username || !email || !email.includes('@') || password.length < 6) {
-            throw new Error('Please enter a valid username, email, and password (min 6 characters)');
+        if (!username || !email || !email.includes('@') || password.length < 10) {
+            throw new Error('Please enter a valid username, email, and password (min 10 characters)');
         }
         if (users.some((u) => u.email === email)) {
             throw new Error('This email is already registered');

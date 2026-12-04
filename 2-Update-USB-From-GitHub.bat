@@ -3,21 +3,39 @@ title Memora USB Updater (GitHub)
 color 0E
 
 :detect_usb
+cls
+echo =========================================
+echo         MEMORA USB UPDATER (GITHUB)
+echo =========================================
+echo Available Ready Removable Drives:
+echo.
+powershell -NoProfile -Command "$drives = [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Removable' -and $_.IsReady }; if (-not $drives) { Write-Host '[ERROR] No ready removable USB drive found!' -ForegroundColor Red; exit 1 }; foreach ($d in $drives) { $gb = [math]::Round($d.TotalSize / 1GB, 2); $lbl = if ($d.VolumeLabel) { $d.VolumeLabel } else { 'No Label' }; Write-Host ('  {0}  Label: {1}  Size: {2} GB' -f $d.Name, $lbl, $gb) }"
+if errorlevel 1 (
+    echo.
+    echo Please connect your USB flash drive first, then run this script again.
+    echo.
+    pause
+    exit /b 1
+)
+echo.
+set "USB_LETTER="
+set /p "USB_LETTER=Enter USB drive letter (e.g. E): "
+if not defined USB_LETTER (
+    echo [ERROR] No drive letter entered.
+    pause
+    exit /b 1
+)
+
 set "USB_ROOT="
-powershell -NoProfile -Command "foreach($d in [System.IO.DriveInfo]::GetDrives()){if($d.DriveType -eq 'Removable' -and $d.IsReady){$d.Name; break}}" > "%TEMP%\memora_usb_root.txt" 2>nul
+powershell -NoProfile -Command "$l = '%USB_LETTER%'.Trim().TrimEnd('\',':').ToUpper(); if ($l -notmatch '^[A-Z]$') { exit 1 }; $d = New-Object System.IO.DriveInfo($l + ':\'); if ($d.DriveType -eq 'Removable' -and $d.IsReady) { $d.Name } else { exit 1 }" > "%TEMP%\memora_usb_root.txt" 2>nul
 if exist "%TEMP%\memora_usb_root.txt" (
     set /p USB_ROOT=<"%TEMP%\memora_usb_root.txt"
     del "%TEMP%\memora_usb_root.txt" >nul 2>&1
 )
 
 if not defined USB_ROOT (
-    cls
-    echo =========================================
-    echo         MEMORA USB UPDATER (GITHUB)
-    echo =========================================
     echo.
-    echo [ERROR] No USB flash drive detected!
-    echo Please connect your USB flash drive first, then run this script again.
+    echo [ERROR] '%USB_LETTER%' is NOT a ready removable USB drive! Refusing to continue.
     echo.
     pause
     exit /b 1
@@ -67,6 +85,7 @@ exit /b 0
 :wipe_only
 call :check_usb_ready || exit /b 1
 echo.
+powershell -NoProfile -Command "$d = New-Object System.IO.DriveInfo('%USB_ROOT%'); $gb = [math]::Round($d.TotalSize / 1GB, 2); $free = [math]::Round($d.AvailableFreeSpace / 1GB, 2); Write-Host ('Target Volume: {0} | Label: {1} | Size: {2} GB | Free: {3} GB' -f $d.Name, $d.VolumeLabel, $gb, $free) -ForegroundColor Yellow"
 echo WARNING: this deletes unprotected files on %USB_ROOT%
 set "sure="
 set /p "sure=Type YES to continue: "
@@ -82,6 +101,7 @@ goto menu
 :wipe_and_install
 call :check_usb_ready || exit /b 1
 echo.
+powershell -NoProfile -Command "$d = New-Object System.IO.DriveInfo('%USB_ROOT%'); $gb = [math]::Round($d.TotalSize / 1GB, 2); $free = [math]::Round($d.AvailableFreeSpace / 1GB, 2); Write-Host ('Target Volume: {0} | Label: {1} | Size: {2} GB | Free: {3} GB' -f $d.Name, $d.VolumeLabel, $gb, $free) -ForegroundColor Yellow"
 echo WARNING: this deletes unprotected files on %USB_ROOT%
 set "sure="
 set /p "sure=Type YES to continue: "

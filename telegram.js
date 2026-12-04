@@ -59,24 +59,23 @@ async function tgRequest(method, payload, timeoutMs = 8000) {
 }
 
 async function resolveChatId() {
-    if (cachedChatId) return cachedChatId;
-
-    try {
-        const data = await tgRequest('getUpdates', { offset: lastUpdateOffset });
-        if (data && data.ok && Array.isArray(data.result)) {
-            for (const item of data.result) {
-                lastUpdateOffset = Math.max(lastUpdateOffset, item.update_id + 1);
-                const msg = item.message || item.my_chat_member;
-                if (msg && msg.chat && msg.chat.id) {
-                    saveChatId(msg.chat.id);
-                }
-            }
-        }
-    } catch (err) {
-        console.error('[Telegram] getUpdates error:', err.message);
-    }
-
     return cachedChatId;
+}
+
+async function ensureAuthorizedChat(chatId) {
+    const id = String(chatId || '').trim();
+    if (!cachedChatId) {
+        await sendTelegramMessage(
+            `TELEGRAM_CHAT_ID is not set.\nYour Chat ID is: ${id}\nAdd TELEGRAM_CHAT_ID=${id} to Secert/.env to authorize this chat.`,
+            id
+        );
+        return false;
+    }
+    if (cachedChatId !== id) {
+        await sendTelegramMessage('Unauthorized.', id);
+        return false;
+    }
+    return true;
 }
 
 async function sendTelegramMessage(text, chatIdOverride, extraPayload) {
@@ -160,6 +159,11 @@ async function handleBotCommands() {
 
             if (update.callback_query) {
                 const cb = update.callback_query;
+                const cbChatId = cb.message && cb.message.chat ? String(cb.message.chat.id) : '';
+                if (!cbChatId || !(await ensureAuthorizedChat(cbChatId))) {
+                    await tgRequest('answerCallbackQuery', { callback_query_id: cb.id, text: 'Unauthorized.' }).catch(() => {});
+                    continue;
+                }
                 const payload = String(cb.data || '');
                 const [action, value] = payload.split(':');
 
@@ -214,7 +218,7 @@ async function handleBotCommands() {
             if (!msg || !msg.chat) continue;
 
             const chatId = String(msg.chat.id);
-            if (!cachedChatId) saveChatId(chatId);
+            if (!(await ensureAuthorizedChat(chatId))) continue;
 
             // Save any document sent directly to the bot into Receive/
             if (msg.document && msg.document.file_id) {
@@ -254,7 +258,6 @@ async function runTextCommand(rawText, chatId) {
     const store = db.readDb();
 
     if (cmd === '/start' || cmd === '/menu') {
-        saveChatId(chatId);
         await sendTelegramMessage(
             `Memora Bot Control Menu (Chat ID: ${chatId})\nSite: https://seif796.github.io/memora/\n\nText Commands:\n/addtask <title> - Add a task\n/done <number> - Mark task done\n/backup - Download DB backup\n/status - Server health & uptime`,
             chatId,
@@ -291,15 +294,14 @@ async function runTextCommand(rawText, chatId) {
             chatId
         );
     } else if (cmd === '/admin') {
-        if (cachedChatId && cachedChatId !== chatId) {
+        if (!cachedChatId || cachedChatId !== chatId) {
             await sendTelegramMessage('Unauthorized.', chatId);
             return;
         }
         const adminUser = store.users.find((u) => u.role === 'admin') || store.users[0];
         const email = process.env.ADMIN_EMAIL || (adminUser ? adminUser.email : 'Not set');
-        const pass = process.env.ADMIN_PASSWORD || 'Check Secert/.env';
         await sendTelegramMessage(
-            `Memora Admin Account:\nEmail: ${email}\nPassword: ${pass}\nSite: https://seif796.github.io/memora/`,
+            `Memora Admin Account:\nEmail: ${email}\nPassword: (hidden for security)\nSite: https://seif796.github.io/memora/`,
             chatId
         );
     } else if (cmd === '/backup') {
@@ -344,7 +346,6 @@ async function runTextCommand(rawText, chatId) {
             await sendTelegramMessage(`Task "${store.tasks[idx].title}" is now ${store.tasks[idx].done ? 'DONE' : 'ACTIVE'}.`, chatId);
         }
     } else if (cmd === '/check') {
-        saveChatId(chatId);
         const pendingList = [];
         for (const [reqId, info] of deviceApprovals.entries()) {
             if (info.status === 'pending') pendingList.push({ reqId, ...info });

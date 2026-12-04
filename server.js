@@ -119,10 +119,13 @@ const PUBLIC_FILES = {
     '/version.json': { file: 'version.json', type: 'application/json; charset=utf-8' }
 };
 
+const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN || 'https://seif796.github.io').replace(/\/+$/, '');
+const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
 function sendJson(res, statusCode, data) {
     res.writeHead(statusCode, {
         'Content-Type': 'application/json; charset=utf-8',
-        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
         'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type, Authorization'
     });
@@ -184,6 +187,13 @@ function getAuthUser(req) {
     const data = db.readDb();
     const session = data.sessions.find((s) => s.token === token);
     if (!session) return null;
+
+    const createdMs = Date.parse(session.createdAt || '');
+    if (!Number.isFinite(createdMs) || Date.now() - createdMs > SESSION_MAX_AGE_MS) {
+        data.sessions = data.sessions.filter((s) => s.token !== token);
+        db.writeDb(data);
+        return null;
+    }
 
     const user = data.users.find((u) => u.id === session.userId);
     return user ? publicUser(user) : null;
@@ -407,7 +417,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'OPTIONS') {
         res.writeHead(204, {
-            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
             'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
             'Access-Control-Allow-Headers': 'Content-Type, Authorization'
         });
@@ -539,7 +549,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/receive/archive') {
-        if (!requireReceiveAuth(req, res)) return;
+        const user = getAuthUser(req);
+        if (!(user && user.role === 'admin') && !hasValidSyncKey(req)) {
+            return sendJson(res, 401, { error: 'Unauthorized' });
+        }
         try {
             const tmp = path.join(os.tmpdir(), `memora-rx-out-${Date.now()}.tar.gz`);
             fs.mkdirSync(path.join(__dirname, 'Receive'), { recursive: true });
@@ -620,6 +633,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/whatsapp/status') {
+        const user = getAuthUser(req);
+        if (!user || user.role !== 'admin') {
+            return sendJson(res, 403, { error: 'Admin access required' });
+        }
         return sendJson(res, 200, getWhatsAppStatus());
     }
 
@@ -635,8 +652,8 @@ const server = http.createServer(async (req, res) => {
             const phone = normalizePhone(body.phone || '');
             const password = String(body.password || '');
 
-            if (!username || !email || password.length < 4) {
-                return sendJson(res, 400, { error: 'Valid username, email, and password (min 4 chars) required' });
+            if (!username || !email || password.length < 10) {
+                return sendJson(res, 400, { error: 'Valid username, email, and password (min 10 chars) required' });
             }
 
             const data = db.readDb();
@@ -849,8 +866,8 @@ const server = http.createServer(async (req, res) => {
                 const password = String(body.password || '');
                 const role = body.role === 'admin' ? 'admin' : 'user';
 
-                if (!username || !email || password.length < 4) {
-                    return sendJson(res, 400, { error: 'Username, email, and password (min 4 chars) required' });
+                if (!username || !email || password.length < 10) {
+                    return sendJson(res, 400, { error: 'Username, email, and password (min 10 chars) required' });
                 }
 
                 const data = db.readDb();

@@ -1,4 +1,4 @@
 {
-  "version": "2.1.5",
-  "notes": "Auto-initialize USB security password to memora2013 instead of prompting for a new password."
+  "version": "2.1.6",
+  "notes": "Security fixes: interactive USB drive selection, no hardcoded USB password, Telegram owner chat ID enforcement, CORS restriction, 30-day sessions, 10-char min passwords, and admin-only endpoints."
 }

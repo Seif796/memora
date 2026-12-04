@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Position = 0)]
     [ValidateSet('Verify', 'Menu')]
     [string]$Mode = 'Menu',
@@ -131,28 +131,9 @@ function Initialize-Password {
     }
 }
 
-function Initialize-DefaultPassword {
-    $saltBytes = New-Object byte[] 16
-    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $rng.GetBytes($saltBytes) } finally { $rng.Dispose() }
-    $salt = [Convert]::ToBase64String($saltBytes)
-    $hash = Get-SaltedHash -Password 'memora2013' -SaltBase64 $salt
-
-    $cfg = [PSCustomObject]@{
-        version   = 2
-        salt      = $salt
-        hash      = $hash
-        locked    = $false
-        failCount = 0
-        updatedAt = (Get-Date).ToString('o')
-    }
-    Save-SecurityConfig -ConfigObj $cfg
-    Write-SecurityLog "USB default security password initialized."
-}
-
 function Invoke-VerifyPassword {
     if (-not (Test-Path -LiteralPath $ConfigPath)) {
-        Initialize-DefaultPassword
+        return (Initialize-Password)
     }
     $cfg = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
 
