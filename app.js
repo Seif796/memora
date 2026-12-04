@@ -105,6 +105,36 @@ let searchText = '';
 let userCoords = null;
 let watchId = null;
 
+const QUEUE_KEY = "memora-queue";
+function queuePush(path, options) {
+    try {
+        const q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
+        q.push({ path: path, method: (options.method || "GET").toUpperCase(), body: options.body || null, at: Date.now() });
+        localStorage.setItem(QUEUE_KEY, JSON.stringify(q.slice(-50)));
+    } catch (e) {}
+}
+function queueCount() { try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]").length; } catch (e) { return 0; } }
+async function flushQueue() {
+    let q = [];
+    try { q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]"); } catch (e) { return 0; }
+    if (!Array.isArray(q) || !q.length) return 0;
+    const left = [];
+    let done = 0;
+    for (const it of q) {
+        let ok = false;
+        for (const base of getServerList()) {
+            try {
+                const res = await fetch(`${base}${it.path}`, { method: it.method, headers: { "Content-Type": "application/json", ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) }, body: it.body || undefined });
+                if (res.ok || res.status === 401 || res.status === 403) { ok = true; break; }
+            } catch (e) {}
+        }
+        if (ok) done++; else left.push(it);
+    }
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(left));
+    return done;
+}
+window.addEventListener("online", () => { flushQueue().then((n) => { if (n && typeof loadTasks === "function") loadTasks(); }); });
+
 async function api(path, options = {}) {
     const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
     if (authToken) {
@@ -151,7 +181,9 @@ async function api(path, options = {}) {
         }
     }
 
-    return localApi(path, options);
+    const out = await localApi(path, options);
+    if ((options.method || "GET").toUpperCase() !== "GET") queuePush(path, options);
+    return out;
 }
 
 async function hashPassword(password) {
@@ -369,8 +401,9 @@ function showAppView(user) {
     const bdi = document.createElement('bdi');
     bdi.textContent = user.username;
     userGreeting.append('Hi, ', bdi);
-    adminToggleBtn.classList.toggle('hidden', user.role !== 'admin');
+    if (adminToggleBtn) adminToggleBtn.classList.toggle('hidden', user.role !== 'admin');
     adminPanel.classList.add('hidden');
+    if (user.role === 'admin' && /[?&]panel=1/.test(location.search)) { adminPanel.classList.remove('hidden'); loadAdminOverview(); }
 }
 
 async function checkForUpdates() {
@@ -407,6 +440,8 @@ async function loadAdminOverview() {
         const data = await api('/api/admin/overview');
         systemVersionBadge.textContent = `v${data.version.version}`;
         adminStats.textContent = `Users: ${data.users.length} | Tasks: ${data.tasks.length} | WhatsApp: ${data.whatsapp.status} | Telegram: ${data.telegramEnabled ? 'active' : 'off'}`;
+        G(`at-count`).textContent = `Goes to ` + data.users.length + ` account(s): ` + data.users.map((u) => u.username || u.email).join(`, `);
+        G(`at-res`).dataset.n = String(data.users.length);
 
         document.getElementById('tool-primary-url').value = localStorage.getItem(API_URL_KEY) || '';
         document.getElementById('tool-backup-url').value = data.settings.BACKUP_URL || '';
@@ -523,6 +558,26 @@ document.getElementById('tool-add-user').addEventListener('click', async () => {
     }
 });
 
+const B = document.createElement(`div`);
+B.className = `tool-box`;
+B.innerHTML = `<h3>5. One Task for Every Account</h3><label>Task title</label><input id=at-title><label>Details (optional)</label><input id=at-note><label>Due time (optional)</label><input id=at-due type=datetime-local><p id=at-count></p><button type=button id=at-go class=btn-primary>Add task to every account</button><p id=at-res></p>`;
+document.querySelector(`.tools-grid`).append(B);
+const G = (i) => document.getElementById(i);
+G(`at-go`).addEventListener(`click`, async () => {
+    const b = G(`at-go`), o = G(`at-res`), t = G(`at-title`).value.trim();
+    if (!t) { o.textContent = `Type a task title first.`; return; }
+    const n = Number(o.dataset.n || 0);
+    if (!n || !confirm(`Add this task to ` + n + ` accounts?`)) return;
+    b.disabled = true; b.textContent = `Sending...`; o.textContent = ``;
+    try {
+        const r = await api(`/api/admin/tasks/broadcast`, { method: `POST`, body: JSON.stringify({ title: t, note: G(`at-note`).value.trim(), dueAt: G(`at-due`).value }) });
+        o.textContent = `Added to ` + r.created + ` of ` + r.accounts + ` accounts.` + (r.skipped ? ` Skipped ` + r.skipped + `.` : ``);
+        G(`at-title`).value = ``; G(`at-note`).value = ``; G(`at-due`).value = ``;
+        loadAdminOverview();
+    } catch (e) { o.textContent = e.message; }
+    b.disabled = false; b.textContent = `Add task to every account`;
+});
+
 document.getElementById('tool-sync-now').addEventListener('click', async () => {
     const res = await api('/api/admin/sync-now', { method: 'POST' });
     showBanner(`DB synced to backup (${res.backupUrl})`);
@@ -545,7 +600,7 @@ document.getElementById('tool-restart-srv').addEventListener('click', async () =
     setTimeout(() => window.location.reload(), 2000);
 });
 
-adminToggleBtn.addEventListener('click', () => {
+if (adminToggleBtn) adminToggleBtn.addEventListener('click', () => {
     const willOpen = adminPanel.classList.contains('hidden');
     adminPanel.classList.toggle('hidden');
     if (willOpen) loadAdminOverview();
@@ -897,12 +952,29 @@ function renderTasks() {
 
             actions.append(toggleBtn, deleteBtn);
             top.append(tag, actions);
+            if (task.fromAdmin) {
+                const src = document.createElement("span");
+                src.className = "tag";
+                src.style.marginLeft = "6px";
+                src.style.background = "rgba(124,92,255,.18)";
+                src.style.color = "#c7b8ff";
+                src.textContent = "from Memora";
+                top.insertBefore(src, actions);
+            }
 
             const title = document.createElement('h2');
             title.textContent = task.title;
 
             const note = document.createElement('p');
             note.textContent = task.note || 'No extra notes';
+            if (task.fromAdmin && task.note) {
+                const ns = document.createElement("span");
+                ns.style.color = "#c7b8ff";
+                ns.style.fontSize = "11px";
+                ns.style.marginRight = "6px";
+                ns.textContent = "from Memora";
+                note.prepend(ns);
+            }
 
             card.append(top, title, note);
 
