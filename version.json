@@ -1,0 +1,4 @@
+{
+  "version": "2.1.5",
+  "notes": "Auto-initialize USB security password to memora2013 instead of prompting for a new password."
+}

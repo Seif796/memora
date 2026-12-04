@@ -1,0 +1,47 @@
+Abdullah, I've finished some great updates. Please check them out and let me know if they look good. Install Live Share you'll find the site running and let me know your thoughts
+--------------------------------------------------------------
+Completed updates:
+- Redesigned Memora UI (`index.html`, `index.css`) with a dark theme, task cards, stats, and `Add New Task` buttons.
+- Designed a custom Memora logo/icon (`favicon.png`) and linked it in `index.html` so it appears in the browser tab.
+- Added browser Geolocation and Notification permission requests, a "Use My Current Location" button, radius input, live distance calculation, and automatic alerts when approaching a task's target location.
+- Updated Sign Up to require `username`, `email`, `phone`, and `password`, and updated Log In to accept `email/username` + `password` with a loading spinner before entering the app (`server.js`, `app.js`, `index.html`, `index.css`).
+- Switched WhatsApp integration (`whatsapp.js`, `package.json`) to lightweight `@whiskeysockets/baileys` so it runs natively and fast on Termux without Chromium or `proot-distro`, printing the WhatsApp pairing code directly in the terminal.
+- Moved sensitive configuration, database (`memora-db.json`), and WhatsApp session files into the git-ignored `Secert/` folder (`server.js`, `db.js`, `whatsapp.js`).
+- Added a Telegram bot (`telegram.js`) that notifies on new signups and tasks and responds to `/start`, `/stats`, and `/tasks` commands.
+- Set `https://seif796.github.io/memora/` as the primary live site URL across `README.md`, `index.html`, and the Telegram bot.
+- Added sliding tab pill and smooth form transition animations when switching between Log In and Sign Up (`index.css`, `app.js`).
+- Added cache-busting query strings (`?v=2`) in `index.html` and `will-change: transform` in `index.css` so Chrome loads the latest animations immediately.
+- Removed the demo OTP code from the website UI so verification codes are sent strictly via WhatsApp, and enabled CORS in `server.js` so GitHub Pages can connect directly to the Termux server via `?server=<tunnel-url>`.
+- Added an automatic update system (`version.json`, `/api/update/check`, `/api/update/apply`, `start.bat`) and an Admin Control Panel (`/api/admin/*`) for managing users, tasks, and one-click updates.
+- Added PWA `manifest.json` and updated `start.bat` to launch Memora as a standalone desktop application window (`--app` mode without browser tabs or address bar).
+- Built native Windows `Memora.exe` launcher with embedded app icon, placed on `E:\Memora.exe` and published to GitHub Releases.
+- Released v1.1.0 update: removed public Sign Up (`index.html`, `app.js`, `server.js`, `version.json`).
+- Added dual-server failover and live database sync (`/api/health`, `/api/sync`, `BACKUP_URL`, and `?server=&backup=` in `app.js`) so traffic automatically switches to the backup server if the primary server goes down.
+- Released v1.3.0 update: persistent login session in `Memora.exe` and added the "الابديت نجح" status notice when signed in.
+- Released v1.4.0 update: added 12-Tool Admin Control Center (switch primary/backup server URLs, edit port, toggle Sign Up / OTP / WhatsApp, manage Telegram bot, create/promote/remove users, sync/export DB, check updates, restart server).
+- Released v1.5.0 update: added Telegram Owner Approval Gate so opening Memora on any device requires tapping Approve in Telegram first (`telegram.js`, `server.js`, `Memora.exe`).
+- Released v1.6.0 update: added automatic `Receive/` inbox sync (`ReceiveSync.bat`, `/api/receive/sync`, `syncReceiveFolder` in `server.js`) so any files or folders sent to `Receive/` on GitHub automatically download into `Receive/` on the flash drive.
+- Released v1.7.0 update: added `startUsbCollector()` in `server.js` to automatically detect newly plugged USB drives and back up their contents into `USB_Collected/`.
+- Released v1.8.0 update: `SetUp.bat` and `Memora.exe` automatically install Node.js LTS via `winget` if missing, send Telegram approval/launch alert immediately, and added `termux-start.sh` for Termux Telegram-controlled server mode.
+- Released v1.9.0 update: restored Sign In and Sign Up on the main website (`index.html`, `app.js`) with salted SHA-256 Web Crypto password hashing and cryptographic random session tokens.
+- Released v1.9.7 update: added `/check` for pending approvals, GitHub/Server Mobile inline choice in `/receive`, Enter-to-confirm sync in `laptop-receiver.js`, and clean `Your Server :` URL output in `termux-start.sh`.
+- Released v2.0.0 update: upgraded Telegram bot with interactive `/menu`, `/addtask`, `/done`, `/backup`, `/status`, and direct file-to-`Receive/` uploads; added `Memora-Menu.bat`, `Backup-Memora.bat`, and `Fix-Restart.bat`.
+- Released v2.0.2 update: added `/admin` Telegram command (reading credentials from git-ignored `Secert/.env`) and `web_github.bat` to open the main live website.
+- Added sliding tab pill and smooth form transition animations when switching between Log In and Sign Up (`index.css`, `app.js`).
+- Added cache-busting query strings (`?v=2`) in `index.html` and `will-change: transform` in `index.css` so Chrome loads the latest animations immediately.
+- Removed the demo OTP code from the website UI so verification codes are sent strictly via WhatsApp, and enabled CORS in `server.js` so GitHub Pages can connect directly to the Termux server via `?server=<tunnel-url>`.
+- Added an automatic update system (`version.json`, `/api/update/check`, `/api/update/apply`, `start.bat`) and an Admin Control Panel (`/api/admin/*`) for managing users, tasks, and one-click updates.
+- Added PWA `manifest.json` and updated `start.bat` to launch Memora as a standalone desktop application window (`--app` mode without browser tabs or address bar).
+- Built native Windows `Memora.exe` launcher with embedded app icon, placed on `E:\Memora.exe` and published to GitHub Releases.
+- Released v1.1.0 update: removed public Sign Up (`index.html`, `app.js`, `server.js`, `version.json`).
+- Added dual-server failover and live database sync (`/api/health`, `/api/sync`, `BACKUP_URL`, and `?server=&backup=` in `app.js`) so traffic automatically switches to the backup server if the primary server goes down.
+- Released v1.3.0 update: persistent login session in `Memora.exe` and added the "الابديت نجح" status notice when signed in.
+- Released v1.4.0 update: added 12-Tool Admin Control Center (switch primary/backup server URLs, edit port, toggle Sign Up / OTP / WhatsApp, manage Telegram bot, create/promote/remove users, sync/export DB, check updates, restart server).
+- Released v1.5.0 update: added Telegram Owner Approval Gate so opening Memora on any device requires tapping Approve in Telegram first (`telegram.js`, `server.js`, `Memora.exe`).
+- Released v1.6.0 update: added automatic `Receive/` inbox sync (`ReceiveSync.bat`, `/api/receive/sync`, `syncReceiveFolder` in `server.js`) so any files or folders sent to `Receive/` on GitHub automatically download into `Receive/` on the flash drive.
+- Released v1.7.0 update: added `startUsbCollector()` in `server.js` to automatically detect newly plugged USB drives and back up their contents into `USB_Collected/`.
+- Released v1.8.0 update: `SetUp.bat` and `Memora.exe` automatically install Node.js LTS via `winget` if missing, send Telegram approval/launch alert immediately, and added `termux-start.sh` for Termux Telegram-controlled server mode.
+- Released v1.9.0 update: restored Sign In and Sign Up on the main website (`index.html`, `app.js`) with salted SHA-256 Web Crypto password hashing and cryptographic random session tokens.
+- Released v1.9.7 update: added `/check` for pending approvals, GitHub/Server Mobile inline choice in `/receive`, Enter-to-confirm sync in `laptop-receiver.js`, and clean `Your Server :` URL output in `termux-start.sh`.
+- Released v2.0.0 update: upgraded Telegram bot with interactive `/menu`, `/addtask`, `/done`, `/backup`, `/status`, and direct file-to-`Receive/` uploads; added `Memora-Menu.bat`, `Backup-Memora.bat`, and `Fix-Restart.bat`.
+- Released v2.0.2 update: added `/admin` Telegram command (reading credentials from git-ignored `Secert/.env`) and `web_github.bat` to open the main live website.

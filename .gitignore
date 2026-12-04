@@ -1,0 +1,16 @@
+.env
+memora-db.json
+auth_info_baileys/
+.wwebjs_auth/
+.wwebjs_cache/
+node_modules/
+Secert/
+Memora.exe
+node.exe
+USB_Collected/
+Received/
+Receive.bak/
+Backups/
+.tmp/
+.memora-security.json
+.memora-security.log

@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Memora</title>
+    <link rel="canonical" href="https://seif796.github.io/memora/">
+    <link rel="icon" type="image/png" href="favicon.png">
+    <link rel="apple-touch-icon" href="favicon.png">
+    <link rel="manifest" href="manifest.json">
+    <link rel="stylesheet" href="index.css?v=8">
+</head>
+<body>
+    <main class="app">
+        <div id="update-banner" class="update-banner card-surface hidden">
+            <div class="update-text">
+                <strong id="update-title">New Update Available</strong>
+                <p id="update-notes"></p>
+            </div>
+            <button type="button" id="apply-update-btn" class="btn-primary">Update Now</button>
+        </div>
+
+        <header class="header">
+            <div class="brand">
+                <span class="badge">Memora</span>
+                <h1>Memora Tasks</h1>
+                <p class="subtitle">Location-based tasks that remind you when you get close</p>
+            </div>
+
+            <div id="user-bar" class="user-bar hidden">
+                <span id="user-greeting" class="user-name"></span>
+                <a id="google-link" class="btn-secondary link-btn" href="https://calendar.google.com" target="_blank" rel="noopener noreferrer">Google</a>
+                <button type="button" id="admin-toggle-btn" class="btn-secondary hidden">Control Panel</button>
+                <button type="button" id="theme-btn" class="btn-secondary" title="Dark / Light">Light</button>
+                <button type="button" id="signout-btn" class="btn-secondary">Sign Out</button>
+            </div>
+        </header>
+
+        <!-- Auth View (Log In / Sign Up) -->
+        <section id="auth-view" class="auth-card card-surface">
+            <div class="auth-tabs">
+                <button type="button" class="auth-tab active" data-mode="login">Log In</button>
+                <button type="button" class="auth-tab" data-mode="signup">Sign Up</button>
+            </div>
+
+            <form id="auth-form" class="auth-form">
+                <input
+                    id="auth-identifier"
+                    type="text"
+                    placeholder="Email or Username"
+                    autocomplete="username"
+                    required
+                >
+                <input
+                    id="auth-username"
+                    type="text"
+                    placeholder="Username"
+                    autocomplete="username"
+                    class="hidden"
+                >
+                <input
+                    id="auth-email"
+                    type="email"
+                    placeholder="Email Address"
+                    autocomplete="email"
+                    class="hidden"
+                >
+                <input
+                    id="auth-phone"
+                    type="tel"
+                    placeholder="Phone Number (optional)"
+                    autocomplete="tel"
+                    class="hidden"
+                >
+                <input
+                    id="auth-password"
+                    type="password"
+                    placeholder="Password (min 6 characters)"
+                    autocomplete="current-password"
+                    required
+                >
+                <p id="auth-error" class="auth-error hidden"></p>
+                <button type="submit" id="auth-submit-btn" class="btn-primary">
+                    <span class="btn-label">Log In</span>
+                    <span class="spinner hidden" aria-hidden="true"></span>
+                </button>
+            </form>
+
+            <form id="otp-form" class="auth-form hidden">
+                <p id="otp-info" class="otp-info">
+                    A 6-digit verification code has been sent to your WhatsApp. Enter it below:
+                </p>
+                <input
+                    id="auth-otp"
+                    type="text"
+                    inputmode="numeric"
+                    maxlength="6"
+                    placeholder="Enter 6-digit code"
+                    autocomplete="one-time-code"
+                    required
+                >
+                <p id="otp-error" class="auth-error hidden"></p>
+                <button type="submit" id="verify-otp-btn" class="btn-primary">Verify & Enter</button>
+                <button type="button" id="back-auth-btn" class="btn-secondary">Back</button>
+            </form>
+        </section>
+
+        <!-- Loading Screen -->
+        <section id="loading-view" class="loading-card card-surface hidden">
+            <span class="spinner lg" aria-hidden="true"></span>
+            <p>Loading your workspace...</p>
+        </section>
+
+        <!-- Main App View -->
+        <div id="app-view" class="app-content hidden">
+            <section class="stats-row">
+                <div class="stat-pill">
+                    <span id="total-count">0</span>
+                    <small>Tasks</small>
+                </div>
+                <div class="stat-pill accent">
+                    <span id="done-count">0</span>
+                    <small>Done</small>
+                </div>
+                <div class="stat-pill">
+                    <span id="active-count">0</span>
+                    <small>Active</small>
+                </div>
+                <div class="stat-pill">
+                    <span id="overdue-count">0</span>
+                    <small>Overdue</small>
+                </div>
+                <div class="stat-pill accent">
+                    <span id="percent-count">0%</span>
+                    <small>Done rate</small>
+                </div>
+            </section>
+
+            <section class="permissions-bar card-surface">
+                <div class="perm-info">
+                    <div class="perm-item">
+                        <span class="dot" id="loc-dot"></span>
+                        <span id="loc-status">Location: Not enabled</span>
+                    </div>
+                    <div class="perm-item">
+                        <span class="dot" id="notif-dot"></span>
+                        <span id="notif-status">Notifications: Not enabled</span>
+                    </div>
+                </div>
+                <button type="button" id="enable-perms-btn" class="btn-secondary">
+                    Enable Location & Alerts
+                </button>
+            </section>
+
+            <section class="composer card-surface">
+                <form id="task-form" class="task-form">
+                    <div class="form-row">
+                        <input
+                            id="task-title"
+                            type="text"
+                            placeholder="Task title..."
+                            autocomplete="off"
+                            required
+                        >
+                        <input
+                            id="task-note"
+                            type="text"
+                            placeholder="Notes or details (optional)..."
+                            autocomplete="off"
+                        >
+                    </div>
+
+                    <div class="form-row location-row">
+                        <input
+                            id="place-name"
+                            type="text"
+                            placeholder="Place name (e.g. Office, University)"
+                            autocomplete="off"
+                        >
+                        <input
+                            id="task-lat"
+                            type="number"
+                            step="any"
+                            placeholder="Latitude"
+                        >
+                        <input
+                            id="task-lng"
+                            type="number"
+                            step="any"
+                            placeholder="Longitude"
+                        >
+                        <input
+                            id="task-radius"
+                            type="number"
+                            min="20"
+                            value="200"
+                            placeholder="Radius (m)"
+                            title="Alert radius in meters"
+                        >
+                    </div>
+
+                    <div class="form-row">
+                        <input id="task-due" type="datetime-local" title="Remind me at (optional)">
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="button" id="use-my-loc-btn" class="btn-secondary">
+                            Use My Current Location
+                        </button>
+                        <button type="submit" class="btn-primary">+ Add New Task</button>
+                    </div>
+                </form>
+            </section>
+
+            <div id="alert-box" class="alert-box hidden"></div>
+
+            <section class="toolbar">
+                <input id="search-input" class="search-input" type="search" placeholder="Search tasks..." autocomplete="off">
+                <div class="filters">
+                    <button type="button" class="filter-btn active" data-filter="all">All</button>
+                    <button type="button" class="filter-btn" data-filter="active">Active</button>
+                    <button type="button" class="filter-btn" data-filter="done">Done</button>
+                </div>
+                <button type="button" id="quick-add-btn" class="btn-secondary">Add New Task</button>
+                <button type="button" id="export-btn" class="btn-secondary">Export</button>
+                <button type="button" id="import-btn" class="btn-secondary">Import</button>
+                <input id="import-file" type="file" accept="application/json,.json" class="hidden">
+            </section>
+
+            <section id="admin-panel" class="admin-panel card-surface hidden">
+                <div class="admin-header">
+                    <h2>Admin Control Center (12 Tools)</h2>
+                    <span id="system-version-badge" class="tag">v1.4.0</span>
+                </div>
+                <div class="admin-stats" id="admin-stats"></div>
+
+                <div class="tools-grid">
+                    <div class="tool-box">
+                        <h3>1. Server & Failover URLs</h3>
+                        <input id="tool-primary-url" type="url" placeholder="Client Primary Server URL (optional)">
+                        <input id="tool-backup-url" type="url" placeholder="Backup Server URL (BACKUP_URL)">
+                        <input id="tool-port" type="number" placeholder="Server Port (e.g. 3000)">
+                        <button type="button" id="tool-save-servers" class="btn-primary">Save & Switch Server</button>
+                    </div>
+
+                    <div class="tool-box">
+                        <h3>2. Auth & Bot Toggles</h3>
+                        <label class="toggle-row"><input type="checkbox" id="tool-allow-signup"> Allow Public Sign Up</label>
+                        <label class="toggle-row"><input type="checkbox" id="tool-require-otp"> Require WhatsApp OTP</label>
+                        <label class="toggle-row"><input type="checkbox" id="tool-enable-wa"> Enable WhatsApp Bot</label>
+                        <input id="tool-wa-phone" type="text" placeholder="WhatsApp Bot Phone (2011...)">
+                        <button type="button" id="tool-save-toggles" class="btn-secondary">Save Auth & Bot Settings</button>
+                    </div>
+
+                    <div class="tool-box">
+                        <h3>3. Telegram Bot Control</h3>
+                        <input id="tool-tg-token" type="password" placeholder="New Telegram Bot Token (optional)">
+                        <input id="tool-tg-msg" type="text" placeholder="Test message to Telegram...">
+                        <div class="tool-actions">
+                            <button type="button" id="tool-save-tg" class="btn-secondary">Save Token</button>
+                            <button type="button" id="tool-send-tg" class="btn-primary">Send Telegram Alert</button>
+                        </div>
+                    </div>
+
+                    <div class="tool-box">
+                        <h3>4. Create User / Admin</h3>
+                        <input id="tool-new-username" type="text" placeholder="Username">
+                        <input id="tool-new-email" type="email" placeholder="Email">
+                        <input id="tool-new-pass" type="password" placeholder="Password">
+                        <select id="tool-new-role">
+                            <option value="user">Role: User</option>
+                            <option value="admin">Role: Admin</option>
+                        </select>
+                        <button type="button" id="tool-add-user" class="btn-primary">+ Create Account</button>
+                    </div>
+                </div>
+
+                <div class="tool-actions">
+                    <button type="button" id="tool-sync-now" class="btn-secondary">Sync DB to Backup</button>
+                    <button type="button" id="tool-export-db" class="btn-secondary">Export DB Backup</button>
+                    <button type="button" id="tool-check-update" class="btn-secondary">Check Updates</button>
+                    <button type="button" id="tool-restart-srv" class="btn-secondary">Restart Server</button>
+                </div>
+
+                <div class="admin-users" id="admin-users"></div>
+            </section>
+
+            <section id="task-list" class="task-grid"></section>
+        </div>
+    </main>
+
+    <script src="app.js?v=8"></script>
+</body>
+</html>

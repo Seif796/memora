@@ -1,0 +1,1127 @@
+const http = require('node:http');
+const dns = require('node:dns');
+dns.setDefaultResultOrder('ipv4first');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const os = require('node:os');
+const { execFile } = require('node:child_process');
+const db = require(path.join(__dirname, 'db.js'));
+const {
+    initWhatsApp,
+    sendWhatsAppMessage,
+    getWhatsAppStatus,
+    normalizePhone
+} = require(path.join(__dirname, 'whatsapp.js'));
+const {
+    initTelegramBot,
+    sendTelegramMessage,
+    sendDeviceApprovalRequest,
+    getDeviceApprovalStatus,
+    getReceiveSource
+} = require(path.join(__dirname, 'telegram.js'));
+
+// Load Secert/.env (or root .env) if present
+function loadEnv() {
+    const secretEnv = path.join(__dirname, 'Secert', '.env');
+    const rootEnv = path.join(__dirname, '.env');
+    const envPath = fs.existsSync(secretEnv) ? secretEnv : rootEnv;
+    if (!fs.existsSync(envPath)) return;
+
+    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eqIndex = trimmed.indexOf('=');
+        if (eqIndex === -1) continue;
+        const key = trimmed.slice(0, eqIndex).trim();
+        const value = trimmed.slice(eqIndex + 1).trim();
+        if (!process.env[key]) {
+            process.env[key] = value;
+        }
+    }
+}
+
+function updateEnv(updates) {
+    const secretDir = path.join(__dirname, 'Secert');
+    fs.mkdirSync(secretDir, { recursive: true });
+    const envPath = path.join(secretDir, '.env');
+    const existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').split(/\r?\n/) : [];
+    const map = new Map();
+
+    for (const line of existing) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const idx = trimmed.indexOf('=');
+        if (idx !== -1) {
+            map.set(trimmed.slice(0, idx).trim(), trimmed.slice(idx + 1).trim());
+        }
+    }
+
+    for (const [k, v] of Object.entries(updates)) {
+        if (v === undefined || v === null) continue;
+        const strVal = String(v).trim();
+        map.set(k, strVal);
+        process.env[k] = strVal;
+    }
+
+    const out = Array.from(map.entries()).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
+    fs.writeFileSync(envPath, out, 'utf8');
+}
+
+loadEnv();
+
+const PORT = Number(process.env.PORT) || 3000;
+// SECURITY: no default key. A public default lets anyone overwrite the database via /api/sync.
+const SYNC_KEY = process.env.SYNC_KEY || '';
+if (SYNC_KEY.length < 16) {
+    console.error('FATAL: set SYNC_KEY in .env to a random string of at least 16 characters.');
+    process.exit(1);
+}
+
+// Constant-time check of the x-sync-key header.
+function hasValidSyncKey(req) {
+    const given = Buffer.from(String(req.headers['x-sync-key'] || ''));
+    const real = Buffer.from(SYNC_KEY);
+    return given.length === real.length && crypto.timingSafeEqual(given, real);
+}
+
+const PHONE_URL_FILE = path.join(__dirname, 'Secert', 'phone-url.txt');
+const REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/Seif796/memora/main/version.json';
+const REMOTE_TARBALL_URL = 'https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz';
+
+function getBackupUrl() {
+    return (process.env.BACKUP_URL || '').replace(/\/+$/, '');
+}
+
+function saveAndSync(data) {
+    db.writeDb(data);
+    const backupUrl = getBackupUrl();
+    if (backupUrl) {
+        fetch(`${backupUrl}/api/sync`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-sync-key': SYNC_KEY
+            },
+            body: JSON.stringify({ db: data })
+        }).catch(() => {});
+    }
+}
+
+const PUBLIC_FILES = {
+    '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
+    '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8' },
+    '/index.css': { file: 'index.css', type: 'text/css; charset=utf-8' },
+    '/app.js': { file: 'app.js', type: 'application/javascript; charset=utf-8' },
+    '/favicon.png': { file: 'favicon.png', type: 'image/png' },
+    '/manifest.json': { file: 'manifest.json', type: 'application/manifest+json; charset=utf-8' },
+    '/version.json': { file: 'version.json', type: 'application/json; charset=utf-8' }
+};
+
+function sendJson(res, statusCode, data) {
+    res.writeHead(statusCode, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+    });
+    res.end(JSON.stringify(data));
+}
+
+function readBody(req) {
+    return new Promise((resolve, reject) => {
+        let raw = '';
+        req.on('data', (chunk) => {
+            raw += chunk;
+            if (raw.length > 1e6) {
+                reject(new Error('Body too large'));
+                req.destroy();
+            }
+        });
+        req.on('end', () => {
+            if (!raw) return resolve({});
+            try {
+                resolve(JSON.parse(raw));
+            } catch {
+                reject(new Error('Invalid JSON'));
+            }
+        });
+        req.on('error', reject);
+    });
+}
+
+function hashPassword(password) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+    return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+    const [salt, key] = String(storedHash || '').split(':');
+    if (!salt || !key) return false;
+    const derived = crypto.scryptSync(password, salt, 64);
+    const keyBuf = Buffer.from(key, 'hex');
+    if (derived.length !== keyBuf.length) return false;
+    return crypto.timingSafeEqual(derived, keyBuf);
+}
+
+function publicUser(user) {
+    return {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        phone: user.phone || '',
+        role: user.role || 'user'
+    };
+}
+
+function getAuthUser(req) {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (!token) return null;
+
+    const data = db.readDb();
+    const session = data.sessions.find((s) => s.token === token);
+    if (!session) return null;
+
+    const user = data.users.find((u) => u.id === session.userId);
+    return user ? publicUser(user) : null;
+}
+
+// /api/receive/* needs a logged-in user OR the shared sync key (for the laptop/USB scripts).
+function requireReceiveAuth(req, res) {
+    if (getAuthUser(req) || hasValidSyncKey(req)) return true;
+    sendJson(res, 401, { error: 'Unauthorized' });
+    return false;
+}
+
+function getLocalVersion() {
+    try {
+        const raw = fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8');
+        return JSON.parse(raw);
+    } catch {
+        return { version: '1.0.0', notes: '' };
+    }
+}
+
+function isNewerVersion(remoteVer, localVer) {
+    const r = String(remoteVer || '0.0.0').split('.').map(Number);
+    const l = String(localVer || '0.0.0').split('.').map(Number);
+    for (let i = 0; i < 3; i++) {
+        if ((r[i] || 0) > (l[i] || 0)) return true;
+        if ((r[i] || 0) < (l[i] || 0)) return false;
+    }
+    return false;
+}
+
+async function applyRemoteUpdate() {
+    const tmpArchive = path.join(os.tmpdir(), `memora-update-${Date.now()}.tar.gz`);
+    const res = await fetch(REMOTE_TARBALL_URL);
+    if (!res.ok) throw new Error('Failed to download update from GitHub');
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    fs.writeFileSync(tmpArchive, buf);
+
+    await new Promise((resolve, reject) => {
+        execFile(
+            'tar',
+            ['-xzf', tmpArchive, '--strip-components=1', '-C', __dirname],
+            (err) => (err ? reject(err) : resolve())
+        );
+    });
+
+    fs.unlink(tmpArchive, () => {});
+}
+
+async function syncReceiveFolder() {
+    const tmpArchive = path.join(os.tmpdir(), `memora-rx-${Date.now()}.tar.gz`);
+    const res = await fetch(`${REMOTE_TARBALL_URL}?t=${Date.now()}`);
+    if (!res.ok) throw new Error('Failed to fetch Receive folder from GitHub');
+
+    fs.writeFileSync(tmpArchive, Buffer.from(await res.arrayBuffer()));
+    fs.mkdirSync(path.join(__dirname, 'Receive'), { recursive: true });
+
+    await new Promise((resolve, reject) => {
+        execFile(
+            'tar',
+            ['-xzf', tmpArchive, '--strip-components=1', '-C', __dirname, 'memora-main/Receive'],
+            (err) => (err ? reject(err) : resolve())
+        );
+    });
+
+    fs.unlink(tmpArchive, () => {});
+    return fs.readdirSync(path.join(__dirname, 'Receive'));
+}
+
+const seenUsbDrives = new Set();
+
+function startUsbCollector() {
+    if (process.platform !== 'win32') return;
+    const selfRoot = path.parse(__dirname).root.toUpperCase();
+    const collectedBase = path.join(__dirname, 'USB_Collected');
+
+    setInterval(() => {
+        execFile(
+            'powershell',
+            [
+                '-NoProfile',
+                '-Command',
+                "[System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Removable' -and $_.IsReady } | ForEach-Object { $_.Name + '|' + $_.VolumeLabel }"
+            ],
+            (err, stdout) => {
+                if (err || !stdout) return;
+                const active = new Set();
+                const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
+
+                for (const line of lines) {
+                    const [root, label] = line.split('|');
+                    if (!root) continue;
+                    const upperRoot = root.trim().toUpperCase();
+                    active.add(upperRoot);
+
+                    if (upperRoot === selfRoot || seenUsbDrives.has(upperRoot)) continue;
+                    seenUsbDrives.add(upperRoot);
+
+                    try {
+                        const entries = fs.readdirSync(root.trim()).filter(
+                            (name) => name !== 'System Volume Information' && name !== '$RECYCLE.BIN'
+                        );
+                        if (entries.length === 0) continue;
+
+                        const safeLabel = (label || 'USB').replace(/[^a-zA-Z0-9_-]/g, '_');
+                        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+                        const destDir = path.join(collectedBase, `${safeLabel}_${stamp}`);
+                        fs.mkdirSync(destDir, { recursive: true });
+
+                        for (const entry of entries) {
+                            const srcPath = path.join(root.trim(), entry);
+                            const dstPath = path.join(destDir, entry);
+                            fs.cpSync(srcPath, dstPath, { recursive: true, force: true });
+                        }
+                        console.log(`[USB Collector] Saved ${entries.length} item(s) from ${root.trim()} into ${destDir}`);
+                        sendTelegramMessage(
+                            `USB Files Collected!\nDrive: ${root.trim()} (${label || 'USB'})\nItems: ${entries.length}\nSaved in: USB_Collected/${safeLabel}_${stamp}`
+                        ).catch(() => {});
+                    } catch (copyErr) {
+                        console.error('[USB Collector] Copy error:', copyErr.message);
+                    }
+                }
+
+                for (const prev of Array.from(seenUsbDrives)) {
+                    if (!active.has(prev)) seenUsbDrives.delete(prev);
+                }
+            }
+        );
+    }, 3000);
+}
+
+const securityAlertsCooldown = new Map();
+const failedLoginTracker = new Map();
+const blockedIps = new Map();
+// OTP brute-force limit: 5 wrong tries per phone, then the code is burned.
+const otpAttempts = new Map();
+
+function getClientIp(req) {
+    const fwd = req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || '';
+    const raw = fwd ? String(fwd).split(',')[0].trim() : String(req.socket?.remoteAddress || 'unknown');
+    const cleaned = raw.replace(/^::ffff:/, '');
+    return cleaned === '::1' ? '127.0.0.1' : cleaned;
+}
+
+function isIpBlocked(ip) {
+    const until = blockedIps.get(ip);
+    if (!until) return false;
+    if (Date.now() > until) {
+        blockedIps.delete(ip);
+        return false;
+    }
+    return true;
+}
+
+function reportSecurityEvent(req, type, details, { blockMinutes = 0 } = {}) {
+    const ip = getClientIp(req);
+    const now = Date.now();
+    if (blockMinutes > 0) {
+        blockedIps.set(ip, now + blockMinutes * 60 * 1000);
+    }
+
+    const timeStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    const logLine = `[${timeStr}] [${type}] IP=${ip} ${req.method} ${req.url} | ${details}\n`;
+    try {
+        const logDir = path.join(__dirname, 'Secert');
+        fs.mkdirSync(logDir, { recursive: true });
+        fs.appendFileSync(path.join(logDir, 'security-alerts.log'), logLine, 'utf8');
+    } catch {}
+
+    const key = `${ip}:${type}`;
+    const lastSent = securityAlertsCooldown.get(key) || 0;
+    if (now - lastSent < 60 * 1000) return;
+    securityAlertsCooldown.set(key, now);
+
+    const ua = String(req.headers['user-agent'] || 'unknown').slice(0, 100);
+    const msg =
+        `🚨 [SECURITY ALERT] Intrusion Attempt Detected!\n` +
+        `• Type: ${type}\n` +
+        `• IP: ${ip}\n` +
+        `• Request: ${req.method} ${req.url}\n` +
+        `• Details: ${details}\n` +
+        `• Agent: ${ua}\n` +
+        `• Time: ${timeStr}` +
+        (blockMinutes > 0 ? `\n• Action: IP blocked for ${blockMinutes} min` : '');
+
+    sendTelegramMessage(msg).catch(() => {});
+}
+
+function detectSuspiciousRequest(req, url) {
+    const rawUrl = decodeURIComponent(String(req.url || '')).toLowerCase();
+    const pathname = url.pathname.toLowerCase();
+    const ua = String(req.headers['user-agent'] || '').toLowerCase();
+
+    if (rawUrl.includes('..') || rawUrl.includes('\0')) {
+        return 'Path traversal attempt';
+    }
+    const sensitivePaths = ['/.env', '/.git', '/secert', '/wp-admin', '/wp-login', '/phpmyadmin', '/.htaccess', '/etc/passwd', '/cmd.exe', '/powershell'];
+    if (sensitivePaths.some((p) => pathname.includes(p))) {
+        return `Sensitive/scanner path probe (${pathname})`;
+    }
+    const attackPatterns = ['<script', 'union select', 'drop table', 'sleep(', 'benchmark(', 'eval(', 'base64_decode'];
+    if (attackPatterns.some((pat) => rawUrl.includes(pat))) {
+        return 'XSS/SQLi injection pattern in URL';
+    }
+    const scannerAgents = ['sqlmap', 'nikto', 'nmap', 'masscan', 'acunetix', 'nessus', 'gobuster', 'dirbuster'];
+    if (scannerAgents.some((bot) => ua.includes(bot))) {
+        return `Vulnerability scanner detected (${ua.slice(0, 40)})`;
+    }
+    return null;
+}
+
+const server = http.createServer(async (req, res) => {
+    const clientIp = getClientIp(req);
+    if (isIpBlocked(clientIp)) {
+        return sendJson(res, 429, {
+            error: 'Too many failed attempts! Security alert sent to Telegram. Resetting session...',
+            forceLogout: true
+        });
+    }
+
+    if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+        });
+        return res.end();
+    }
+
+    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const pathname = url.pathname;
+
+    const threat = detectSuspiciousRequest(req, url);
+    if (threat) {
+        reportSecurityEvent(req, 'Intrusion Probe', threat, { blockMinutes: 10 });
+        return sendJson(res, 403, { error: 'Forbidden' });
+    }
+
+    // Serve static frontend files
+    if (req.method === 'GET' && PUBLIC_FILES[pathname]) {
+        const asset = PUBLIC_FILES[pathname];
+        const filePath = path.join(__dirname, asset.file);
+        fs.readFile(filePath, (err, content) => {
+            if (err) {
+                res.writeHead(404);
+                return res.end('Not found');
+            }
+            res.writeHead(200, { 'Content-Type': asset.type });
+            res.end(content);
+        });
+        return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/health') {
+        return sendJson(res, 200, { ok: true, port: PORT, version: getLocalVersion().version });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/device/request-approval') {
+        try {
+            const body = await readBody(req);
+            const deviceName = String(body.deviceName || 'Unknown PC').trim();
+            const userName = String(body.userName || 'Unknown User').trim();
+
+            if (!body.direct && fs.existsSync(PHONE_URL_FILE)) {
+                const phoneUrl = fs.readFileSync(PHONE_URL_FILE, 'utf8').trim().replace(/\/+$/, '');
+                if (phoneUrl) {
+                    try {
+                        const fwd = await fetch(`${phoneUrl}/api/device/request-approval`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ deviceName, userName, direct: true }),
+                            signal: AbortSignal.timeout(4000)
+                        });
+                        if (fwd.ok) {
+                            const fwdData = await fwd.json();
+                            return sendJson(res, 200, { ...fwdData, via: phoneUrl });
+                        }
+                    } catch {}
+                }
+            }
+
+            const requestId = crypto.randomBytes(8).toString('hex');
+            await sendDeviceApprovalRequest(requestId, deviceName, userName);
+            return sendJson(res, 200, { requestId, status: 'pending' });
+        } catch (err) {
+            return sendJson(res, 500, { error: err.message });
+        }
+    }
+
+    if (req.method === 'GET' && pathname === '/api/device/status') {
+        const requestId = url.searchParams.get('id') || '';
+        // SECURITY: only forward to the phone URL saved on this server, never a URL from the request.
+        const via = (url.searchParams.get('via') || '').replace(/\/+$/, '');
+        let savedPhone = '';
+        try { savedPhone = fs.readFileSync(PHONE_URL_FILE, 'utf8').trim().replace(/\/+$/, ''); } catch {}
+        if (via && savedPhone && via === savedPhone) {
+            try {
+                const fwd = await fetch(`${savedPhone}/api/device/status?id=${encodeURIComponent(requestId)}`, {
+                    signal: AbortSignal.timeout(4000)
+                });
+                if (fwd.ok) return sendJson(res, 200, await fwd.json());
+            } catch {}
+        }
+        return sendJson(res, 200, { status: getDeviceApprovalStatus(requestId) });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/receive/sync') {
+        if (!requireReceiveAuth(req, res)) return;
+        try {
+            const files = await syncReceiveFolder();
+            return sendJson(res, 200, { ok: true, files });
+        } catch (err) {
+            return sendJson(res, 500, { error: err.message });
+        }
+    }
+
+    if (req.method === 'GET' && pathname === '/api/receive/list') {
+        if (!requireReceiveAuth(req, res)) return;
+        const rxDir = path.join(__dirname, 'Receive');
+        fs.mkdirSync(rxDir, { recursive: true });
+        return sendJson(res, 200, { files: fs.readdirSync(rxDir) });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/receive/pending') {
+        if (!requireReceiveAuth(req, res)) return;
+        const flagPath = path.join(__dirname, 'Secert', 'pending-laptop-receive.txt');
+        return sendJson(res, 200, { pending: fs.existsSync(flagPath), source: getReceiveSource() });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/receive/source') {
+        if (!requireReceiveAuth(req, res)) return;
+        return sendJson(res, 200, { source: getReceiveSource() });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/receive/ack') {
+        if (!requireReceiveAuth(req, res)) return;
+        const flagPath = path.join(__dirname, 'Secert', 'pending-laptop-receive.txt');
+        let chatId = '';
+        if (fs.existsSync(flagPath)) {
+            chatId = fs.readFileSync(flagPath, 'utf8').trim();
+            fs.unlinkSync(flagPath);
+        }
+        const body = await readBody(req).catch(() => ({}));
+        const count = body.count || 0;
+        const source = body.source || 'GitHub';
+        const target = body.target || 'USB\\Receive';
+        sendTelegramMessage(
+            `تمام! تم مسح القديم وتحميل ${count} ملف/فولدر من ${source} في ${target} بنجاح.`,
+            chatId || null
+        ).catch(() => {});
+        return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/receive/archive') {
+        if (!requireReceiveAuth(req, res)) return;
+        try {
+            const tmp = path.join(os.tmpdir(), `memora-rx-out-${Date.now()}.tar.gz`);
+            fs.mkdirSync(path.join(__dirname, 'Receive'), { recursive: true });
+            const targets = ['Receive'];
+            if (fs.existsSync(path.join(__dirname, 'USB_Collected'))) targets.push('USB_Collected');
+
+            await new Promise((resolve, reject) => {
+                execFile('tar', ['-czf', tmp, '-C', __dirname, ...targets], (e) => (e ? reject(e) : resolve()));
+            });
+
+            const buf = fs.readFileSync(tmp);
+            fs.unlink(tmp, () => {});
+            res.writeHead(200, {
+                'Content-Type': 'application/gzip'
+            });
+            return res.end(buf);
+        } catch (err) {
+            return sendJson(res, 500, { error: err.message });
+        }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/sync') {
+        if (!hasValidSyncKey(req)) {
+            reportSecurityEvent(req, 'Invalid Sync Key', 'Attempted /api/sync with invalid x-sync-key');
+            return sendJson(res, 403, { error: 'Invalid sync key' });
+        }
+        try {
+            const body = await readBody(req);
+            if (body && body.db && Array.isArray(body.db.users)) {
+                db.writeDb(body.db);
+                return sendJson(res, 200, { ok: true });
+            }
+            return sendJson(res, 400, { error: 'Invalid sync payload' });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
+    // Check for remote updates
+    if (req.method === 'GET' && pathname === '/api/update/check') {
+        const local = getLocalVersion();
+        try {
+            const remoteRes = await fetch(`${REMOTE_VERSION_URL}?t=${Date.now()}`);
+            if (!remoteRes.ok) throw new Error('Could not fetch remote version');
+            const remote = await remoteRes.json();
+            return sendJson(res, 200, {
+                currentVersion: local.version,
+                latestVersion: remote.version,
+                notes: remote.notes || '',
+                hasUpdate: isNewerVersion(remote.version, local.version)
+            });
+        } catch {
+            return sendJson(res, 200, {
+                currentVersion: local.version,
+                latestVersion: local.version,
+                notes: local.notes || '',
+                hasUpdate: false
+            });
+        }
+    }
+
+    // Apply update (Admin only)
+    if (req.method === 'POST' && pathname === '/api/update/apply') {
+        const user = getAuthUser(req);
+        if (!user || user.role !== 'admin') {
+            reportSecurityEvent(req, 'Unauthorized Update Attempt', `User: ${user ? user.email : 'anonymous'}`);
+            return sendJson(res, 403, { error: 'Admin access required to update the system' });
+        }
+
+        try {
+            await applyRemoteUpdate();
+            sendJson(res, 200, { ok: true, message: 'Update installed! Reloading...' });
+            setTimeout(() => process.exit(42), 500);
+        } catch (err) {
+            return sendJson(res, 500, { error: err.message });
+        }
+        return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/whatsapp/status') {
+        return sendJson(res, 200, getWhatsAppStatus());
+    }
+
+    // Sign Up (controlled by ALLOW_SIGNUP in Secert/.env)
+    if (req.method === 'POST' && pathname === '/api/auth/signup') {
+        if (process.env.ALLOW_SIGNUP !== 'true') {
+            return sendJson(res, 403, { error: 'Public sign up is disabled by Admin' });
+        }
+        try {
+            const body = await readBody(req);
+            const username = String(body.username || '').trim();
+            const email = String(body.email || '').trim().toLowerCase();
+            const phone = normalizePhone(body.phone || '');
+            const password = String(body.password || '');
+
+            if (!username || !email || password.length < 4) {
+                return sendJson(res, 400, { error: 'Valid username, email, and password (min 4 chars) required' });
+            }
+
+            const data = db.readDb();
+            if (data.users.some((u) => u.email === email)) {
+                return sendJson(res, 409, { error: 'This email is already registered' });
+            }
+            if (data.users.some((u) => u.username && u.username.toLowerCase() === username.toLowerCase())) {
+                return sendJson(res, 409, { error: 'This username is already taken' });
+            }
+
+            const newUser = {
+                id: Date.now(),
+                username,
+                email,
+                phone,
+                role: 'user',
+                passwordHash: hashPassword(password),
+                createdAt: new Date().toISOString()
+            };
+            data.users.push(newUser);
+            const token = crypto.randomBytes(24).toString('hex');
+            data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
+            saveAndSync(data);
+
+            return sendJson(res, 201, { token, user: publicUser(newUser) });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
+    // Log In (email or username + password)
+    if (req.method === 'POST' && pathname === '/api/auth/login') {
+        try {
+            const body = await readBody(req);
+            const identifier = String(body.identifier || '').trim().toLowerCase();
+            const password = String(body.password || '');
+
+            if (!identifier || !password) {
+                return sendJson(res, 400, { error: 'Please enter your email/username and password' });
+            }
+
+            const data = db.readDb();
+            const user = data.users.find(
+                (u) =>
+                    u.email === identifier ||
+                    (u.username && u.username.toLowerCase() === identifier)
+            );
+
+            if (!user || !verifyPassword(password, user.passwordHash)) {
+                const now = Date.now();
+                const rec = failedLoginTracker.get(clientIp) || { count: 0, firstAt: now };
+                if (now - rec.firstAt > 10 * 60 * 1000) {
+                    rec.count = 0;
+                    rec.firstAt = now;
+                }
+                rec.count += 1;
+                failedLoginTracker.set(clientIp, rec);
+                if (rec.count >= 3) {
+                    reportSecurityEvent(req, 'Brute-Force Login', `${rec.count} failed logins for "${identifier}"`, { blockMinutes: 10 });
+                    return sendJson(res, 429, {
+                        error: 'Too many failed login attempts (3+). Telegram alert sent! Logging out & restarting...',
+                        forceLogout: true
+                    });
+                }
+                return sendJson(res, 401, { error: 'Invalid email/username or password' });
+            }
+            failedLoginTracker.delete(clientIp);
+
+            if (process.env.REQUIRE_OTP === 'true' && user.phone) {
+                const code = String(crypto.randomInt(100000, 999999));
+                data.otps = data.otps.filter((o) => o.phone !== user.phone);
+                data.otps.push({ phone: user.phone, userId: user.id, code, expiresAt: Date.now() + 5 * 60 * 1000 });
+                db.writeDb(data);
+
+                await sendWhatsAppMessage(
+                    user.phone,
+                    `Your Memora login code is: ${code}\nValid for 5 minutes.`
+                ).catch(() => {});
+
+                return sendJson(res, 200, { requiresOtp: true, phone: user.phone });
+            }
+
+            const token = crypto.randomBytes(24).toString('hex');
+            data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
+            saveAndSync(data);
+
+            return sendJson(res, 200, { token, user: publicUser(user) });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
+    // Verify 6-digit OTP
+    if (req.method === 'POST' && pathname === '/api/auth/verify-otp') {
+        try {
+            const body = await readBody(req);
+            const phone = normalizePhone(body.phone || '');
+            const code = String(body.code || '').trim();
+
+            const data = db.readDb();
+            const otpEntry = data.otps.find((o) => o.phone === phone);
+
+            if (!otpEntry || otpEntry.expiresAt < Date.now()) {
+                return sendJson(res, 400, { error: 'Verification code expired or not found' });
+            }
+
+            const tries = otpAttempts.get(phone) || 0;
+            if (tries >= 5) {
+                data.otps = data.otps.filter((o) => o.phone !== phone);
+                db.writeDb(data);
+                otpAttempts.delete(phone);
+                reportSecurityEvent(req, 'OTP Brute-Force', `5 failed OTP attempts for phone ${phone}`, { blockMinutes: 10 });
+                return sendJson(res, 429, {
+                    error: 'Too many wrong OTP attempts! Telegram alert sent. Logging out...',
+                    forceLogout: true
+                });
+            }
+
+            if (otpEntry.code !== code) {
+                otpAttempts.set(phone, tries + 1);
+                reportSecurityEvent(req, 'Invalid OTP Attempt', `Wrong OTP submitted for phone ${phone}`);
+                return sendJson(res, 401, { error: 'Incorrect verification code' });
+            }
+
+            const user = data.users.find((u) => u.id === otpEntry.userId);
+            if (!user) return sendJson(res, 404, { error: 'User not found' });
+
+            data.otps = data.otps.filter((o) => o.phone !== phone);
+            otpAttempts.delete(phone);
+            const token = crypto.randomBytes(24).toString('hex');
+            data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
+            saveAndSync(data);
+
+            return sendJson(res, 200, { token, user: publicUser(user) });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
+    if (req.method === 'GET' && pathname === '/api/auth/me') {
+        const user = getAuthUser(req);
+        if (!user) return sendJson(res, 401, { error: 'Unauthorized' });
+        return sendJson(res, 200, { user });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/auth/signout') {
+        const header = req.headers.authorization || '';
+        const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+        if (token) {
+            const data = db.readDb();
+            data.sessions = data.sessions.filter((s) => s.token !== token);
+            db.writeDb(data);
+        }
+        return sendJson(res, 200, { ok: true });
+    }
+
+    // Admin Control Panel routes
+    if (pathname.startsWith('/api/admin')) {
+        const user = getAuthUser(req);
+        if (!user || user.role !== 'admin') {
+            reportSecurityEvent(req, 'Unauthorized Admin Probe', `Blocked access to ${pathname} by ${user ? user.email : 'anonymous'}`);
+            return sendJson(res, 403, { error: 'Admin access required' });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/admin/overview') {
+            const data = db.readDb();
+            return sendJson(res, 200, {
+                users: data.users.map(publicUser),
+                tasks: data.tasks,
+                whatsapp: getWhatsAppStatus(),
+                telegramEnabled: Boolean(process.env.TELEGRAM_BOT_TOKEN),
+                version: getLocalVersion(),
+                settings: {
+                    PORT: Number(process.env.PORT) || 3000,
+                    BACKUP_URL: getBackupUrl(),
+                    ALLOW_SIGNUP: process.env.ALLOW_SIGNUP === 'true',
+                    REQUIRE_OTP: process.env.REQUIRE_OTP === 'true',
+                    ENABLE_WHATSAPP: process.env.ENABLE_WHATSAPP === 'true',
+                    WHATSAPP_BOT_PHONE: process.env.WHATSAPP_BOT_PHONE || '',
+                    TELEGRAM_BOT_TOKEN_SET: Boolean(process.env.TELEGRAM_BOT_TOKEN)
+                }
+            });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/settings') {
+            try {
+                const body = await readBody(req);
+                const allowed = {};
+                if (body.PORT !== undefined) allowed.PORT = Number(body.PORT) || 3000;
+                if (body.BACKUP_URL !== undefined) allowed.BACKUP_URL = String(body.BACKUP_URL).trim().replace(/\/+$/, '');
+                if (body.ALLOW_SIGNUP !== undefined) allowed.ALLOW_SIGNUP = Boolean(body.ALLOW_SIGNUP);
+                if (body.REQUIRE_OTP !== undefined) allowed.REQUIRE_OTP = Boolean(body.REQUIRE_OTP);
+                if (body.ENABLE_WHATSAPP !== undefined) allowed.ENABLE_WHATSAPP = Boolean(body.ENABLE_WHATSAPP);
+                if (body.WHATSAPP_BOT_PHONE !== undefined) allowed.WHATSAPP_BOT_PHONE = normalizePhone(body.WHATSAPP_BOT_PHONE);
+                if (body.TELEGRAM_BOT_TOKEN) allowed.TELEGRAM_BOT_TOKEN = String(body.TELEGRAM_BOT_TOKEN).trim();
+
+                updateEnv(allowed);
+                return sendJson(res, 200, { ok: true, message: 'Settings saved to Secert/.env' });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/users') {
+            try {
+                const body = await readBody(req);
+                const username = String(body.username || '').trim();
+                const email = String(body.email || '').trim().toLowerCase();
+                const phone = normalizePhone(body.phone || '');
+                const password = String(body.password || '');
+                const role = body.role === 'admin' ? 'admin' : 'user';
+
+                if (!username || !email || password.length < 4) {
+                    return sendJson(res, 400, { error: 'Username, email, and password (min 4 chars) required' });
+                }
+
+                const data = db.readDb();
+                if (data.users.some((u) => u.email === email)) {
+                    return sendJson(res, 409, { error: 'Email already exists' });
+                }
+
+                const created = {
+                    id: Date.now(),
+                    username,
+                    email,
+                    phone,
+                    role,
+                    passwordHash: hashPassword(password),
+                    createdAt: new Date().toISOString()
+                };
+                data.users.push(created);
+                saveAndSync(data);
+                return sendJson(res, 201, { user: publicUser(created) });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
+        }
+
+        const userMatch = pathname.match(/^\/api\/admin\/users\/(\d+)$/);
+        if (userMatch && req.method === 'PATCH') {
+            const targetId = Number(userMatch[1]);
+            const body = await readBody(req);
+            const data = db.readDb();
+            const target = data.users.find((u) => u.id === targetId);
+            if (!target) return sendJson(res, 404, { error: 'User not found' });
+            if (body.role === 'admin' || body.role === 'user') target.role = body.role;
+            if (body.password && String(body.password).length >= 4) {
+                target.passwordHash = hashPassword(String(body.password));
+            }
+            saveAndSync(data);
+            return sendJson(res, 200, { user: publicUser(target) });
+        }
+
+        if (userMatch && req.method === 'DELETE') {
+            const targetId = Number(userMatch[1]);
+            if (targetId === user.id) {
+                return sendJson(res, 400, { error: 'Cannot delete your own admin account' });
+            }
+            const data = db.readDb();
+            data.users = data.users.filter((u) => u.id !== targetId);
+            data.sessions = data.sessions.filter((s) => s.userId !== targetId);
+            data.tasks = data.tasks.filter((t) => t.userId !== targetId);
+            saveAndSync(data);
+            return sendJson(res, 200, { ok: true });
+        }
+
+        const adminTaskMatch = pathname.match(/^\/api\/admin\/tasks\/(\d+)$/);
+        if (adminTaskMatch && req.method === 'DELETE') {
+            const taskId = Number(adminTaskMatch[1]);
+            const data = db.readDb();
+            data.tasks = data.tasks.filter((t) => t.id !== taskId);
+            saveAndSync(data);
+            return sendJson(res, 200, { ok: true });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/telegram-test') {
+            const body = await readBody(req);
+            const msg = String(body.message || 'Test alert from Memora Control Center').trim();
+            const sent = await sendTelegramMessage(msg);
+            return sendJson(res, 200, { ok: sent, message: sent ? 'Sent to Telegram!' : 'Set token and /start bot first' });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/sync-now') {
+            const data = db.readDb();
+            saveAndSync(data);
+            return sendJson(res, 200, { ok: true, backupUrl: getBackupUrl() || 'Not configured' });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/admin/export-db') {
+            return sendJson(res, 200, db.readDb());
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/restart') {
+            sendJson(res, 200, { ok: true, message: 'Server restarting...' });
+            setTimeout(() => process.exit(42), 400);
+            return;
+        }
+    }
+
+    // Tasks API
+    if (pathname.startsWith('/api/tasks')) {
+        const user = getAuthUser(req);
+        if (!user) return sendJson(res, 401, { error: 'Please sign in first' });
+
+        if (req.method === 'GET' && pathname === '/api/tasks') {
+            const data = db.readDb();
+            const userTasks = data.tasks.filter((t) => t.userId === user.id);
+            return sendJson(res, 200, { tasks: userTasks });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/tasks') {
+            try {
+                const body = await readBody(req);
+                const title = String(body.title || '').trim();
+                if (!title) return sendJson(res, 400, { error: 'Task title is required' });
+
+                let dueAt = null;
+                if (body.dueAt) {
+                    const dueMs = Date.parse(body.dueAt);
+                    if (Number.isFinite(dueMs)) dueAt = new Date(dueMs).toISOString();
+                }
+
+                const data = db.readDb();
+                const newTask = {
+                    id: Date.now(),
+                    userId: user.id,
+                    title,
+                    note: String(body.note || '').trim(),
+                    placeName: String(body.placeName || '').trim(),
+                    lat: typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : null,
+                    lng: typeof body.lng === 'number' && Number.isFinite(body.lng) ? body.lng : null,
+                    radius: parseInt(body.radius, 10) || 200,
+                    dueAt,
+                    reminded: false,
+                    done: false,
+                    notified: false,
+                    createdAt: new Date().toISOString()
+                };
+
+                data.tasks.unshift(newTask);
+                saveAndSync(data);
+
+                const placeLabel = newTask.placeName ? `\nPlace: ${newTask.placeName}` : '';
+                if (body.silent !== true) {
+                    sendTelegramMessage(
+                        `New Task Added\nUser: ${user.username}\nTask: ${newTask.title}${placeLabel}`
+                    ).catch(() => {});
+                }
+
+                return sendJson(res, 201, { task: newTask });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
+        }
+
+        const taskMatch = pathname.match(/^\/api\/tasks\/(\d+)$/);
+        if (taskMatch) {
+            const taskId = Number(taskMatch[1]);
+            const data = db.readDb();
+            const task = data.tasks.find((t) => t.id === taskId && t.userId === user.id);
+            if (!task) return sendJson(res, 404, { error: 'Task not found' });
+
+            if (req.method === 'PATCH') {
+                try {
+                    const body = await readBody(req);
+                    if (typeof body.done === 'boolean') task.done = body.done;
+                    if (typeof body.notified === 'boolean') {
+                        const justArrived = body.notified === true && !task.notified;
+                        task.notified = body.notified;
+                        if (justArrived) {
+                            const place = task.placeName ? `\nPlace: ${task.placeName}` : '';
+                            sendTelegramMessage(`You are near a task place\nTask: ${task.title}${place}`).catch(() => {});
+                        }
+                    }
+                    db.writeDb(data);
+                    return sendJson(res, 200, { task });
+                } catch (err) {
+                    return sendJson(res, 400, { error: err.message });
+                }
+            }
+
+            if (req.method === 'DELETE') {
+                data.tasks = data.tasks.filter((t) => !(t.id === taskId && t.userId === user.id));
+                db.writeDb(data);
+                return sendJson(res, 200, { ok: true });
+            }
+        }
+    }
+
+    sendJson(res, 404, { error: 'Not found' });
+});
+
+function getLocalIPs() {
+    const nets = os.networkInterfaces();
+    const ips = [];
+    for (const iface of Object.values(nets)) {
+        for (const details of iface || []) {
+            if (details.family === 'IPv4' && !details.internal) {
+                ips.push(details.address);
+            }
+        }
+    }
+    return ips;
+}
+
+function checkDueReminders() {
+    try {
+        const data = db.readDb();
+        const now = Date.now();
+        let changed = false;
+        for (const task of data.tasks) {
+            if (task.done || task.reminded || !task.dueAt) continue;
+            if (Date.parse(task.dueAt) > now) continue;
+            task.reminded = true;
+            changed = true;
+            const owner = data.users.find((u) => u.id === task.userId);
+            const place = task.placeName ? `\nPlace: ${task.placeName}` : '';
+            sendTelegramMessage(
+                `Reminder\nUser: ${owner ? owner.username : 'unknown'}\nTask: ${task.title}${place}`
+            ).catch(() => {});
+        }
+        if (changed) db.writeDb(data);
+    } catch (err) {
+        console.error('[Reminders]', err.message);
+    }
+}
+
+const SUMMARY_FLAG_FILE = path.join(__dirname, 'Secert', 'summary-last.txt');
+
+function checkDailySummary() {
+    try {
+        if (process.env.DAILY_SUMMARY !== 'true') return;
+        const sendHour = Number(process.env.SUMMARY_HOUR || 8);
+        const tz = process.env.SUMMARY_TZ || 'Africa/Cairo';
+        const fmt = new Intl.DateTimeFormat('en-CA', {
+            timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false
+        });
+        const dayKey = (ms) => {
+            const p = fmt.formatToParts(new Date(ms));
+            const g = (t) => p.find((x) => x.type === t).value;
+            return `${g('year')}-${g('month')}-${g('day')}`;
+        };
+        const nowParts = fmt.formatToParts(new Date());
+        const hourNow = Number(nowParts.find((x) => x.type === 'hour').value) % 24;
+        if (hourNow < sendHour) return;
+
+        const today = dayKey(Date.now());
+        let last = '';
+        try { last = fs.readFileSync(SUMMARY_FLAG_FILE, 'utf8').trim(); } catch {}
+        if (last === today) return;
+        fs.mkdirSync(path.dirname(SUMMARY_FLAG_FILE), { recursive: true });
+        fs.writeFileSync(SUMMARY_FLAG_FILE, today, 'utf8');
+
+        const data = db.readDb();
+        const lines = [`Memora daily summary (${today})`];
+        for (const user of data.users) {
+            const open = data.tasks.filter((t) => t.userId === user.id && !t.done);
+            if (open.length === 0) continue;
+            const overdue = open.filter((t) => t.dueAt && Date.parse(t.dueAt) < Date.now() && dayKey(Date.parse(t.dueAt)) !== today).length;
+            const dueToday = open.filter((t) => t.dueAt && dayKey(Date.parse(t.dueAt)) === today).length;
+            lines.push(`\n${user.username}: ${open.length} open, ${overdue} overdue, ${dueToday} due today`);
+            open.slice(0, 5).forEach((t) => lines.push(`- ${t.title}`));
+            if (open.length > 5) lines.push(`...and ${open.length - 5} more`);
+        }
+        if (lines.length === 1) lines.push('\nNo open tasks. Nice.');
+        sendTelegramMessage(lines.join('\n').slice(0, 3500)).catch(() => {});
+    } catch (err) {
+        console.error('[Summary]', err.message);
+    }
+}
+
+server.listen(PORT, '0.0.0.0', () => {
+    const { version } = getLocalVersion();
+    console.log(`Memora v${version} running at http://localhost:${PORT}`);
+    getLocalIPs().forEach((ip) => {
+        console.log(`Network access: http://${ip}:${PORT}`);
+    });
+    initTelegramBot();
+    setInterval(checkDueReminders, 30 * 1000);
+    setInterval(checkDailySummary, 5 * 60 * 1000);
+    startUsbCollector();
+    syncReceiveFolder().then((files) => {
+        console.log(`[Receive] Synced ${files.length} item(s) into Receive/`);
+    }).catch(() => {});
+    if (process.env.ENABLE_WHATSAPP === 'true') {
+        initWhatsApp();
+    }
+});
