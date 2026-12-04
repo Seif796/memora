@@ -23,7 +23,9 @@ function readDb() {
 
 function writeDb(data) {
     fs.mkdirSync(SECRET_DIR, { recursive: true });
-    fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2), 'utf8');
+    const tmp = DB_PATH + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, DB_PATH);
 }
 
 module.exports = {
