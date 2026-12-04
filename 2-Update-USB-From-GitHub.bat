@@ -138,3 +138,4 @@ exit /b 0
 :cleanup_tmp
 if exist "%TEMP%\memora_usb_tmp" rmdir /s /q "%TEMP%\memora_usb_tmp" >nul 2>&1
 exit /b 0
+
