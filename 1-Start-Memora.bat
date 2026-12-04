@@ -143,10 +143,18 @@ goto start_app
 
 :notify_update
 call :ensure_node || goto menu
-if exist "%~dp0node.exe" (
-    "%~dp0node.exe" notify-update.js
-) else (
-    node notify-update.js
+set "TELEGRAM_BOT_TOKEN="
+set /p "TELEGRAM_BOT_TOKEN=Enter Telegram Bot Token (not saved): "
+if "%TELEGRAM_BOT_TOKEN%"=="" (
+    echo [ERROR] Token is required.
+    pause
+    goto menu
 )
+if exist "%~dp0node.exe" (
+    "%~dp0node.exe" notify-update.js --prompt
+) else (
+    node notify-update.js --prompt
+)
+set "TELEGRAM_BOT_TOKEN="
 pause
 goto menu

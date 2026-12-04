@@ -40,10 +40,11 @@ echo  4) Pull files from phone to USB (laptop receiver)
 echo  5) STOP ALL Memora windows
 echo  6) Status check (Node, SYNC_KEY, files, server)
 echo  7) Open website
+echo  8) Send Update Notice to Telegram (asks token, not saved)
 echo  0) Exit
 echo =========================================
 set "choice="
-set /p "choice=Choose 0-7: "
+set /p "choice=Choose 0-8: "
 if "%choice%"=="1" goto start_all
 if "%choice%"=="2" goto start_server_only
 if "%choice%"=="3" goto start_watcher_only
@@ -51,6 +52,7 @@ if "%choice%"=="4" goto pull_phone
 if "%choice%"=="5" goto stop_all
 if "%choice%"=="6" goto status
 if "%choice%"=="7" start "" "https://seif796.github.io/memora/" & goto menu
+if "%choice%"=="8" goto notify_update
 if "%choice%"=="0" exit /b 0
 goto menu
 
@@ -134,6 +136,25 @@ if not exist "%~dp0laptop-receiver.js" (
     goto menu
 )
 "%NODE_BIN%" laptop-receiver.js
+pause
+goto menu
+
+:notify_update
+call :check_node || goto menu
+if not exist "%~dp0notify-update.js" (
+    echo [ERROR] notify-update.js not found.
+    pause
+    goto menu
+)
+set "TELEGRAM_BOT_TOKEN="
+set /p "TELEGRAM_BOT_TOKEN=Enter Telegram Bot Token (not saved): "
+if "%TELEGRAM_BOT_TOKEN%"=="" (
+    echo [ERROR] Token is required.
+    pause
+    goto menu
+)
+"%NODE_BIN%" notify-update.js --prompt
+set "TELEGRAM_BOT_TOKEN="
 pause
 goto menu
 
