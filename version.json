@@ -1,4 +1,4 @@
 {
-  "version": "2.1.4",
-  "notes": "Prompt manually for Telegram Bot Token (without saving) when sending update notice from Start-Memora."
+  "version": "2.1.5",
+  "notes": "Auto-initialize USB security password to memora2013 instead of prompting for a new password."
 }
