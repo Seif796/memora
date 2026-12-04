@@ -1,4 +1,4 @@
 ﻿{
-  "version": "2.2.0",
-  "notes": "Added direct Telegram Approve/Deny support in usb-security.ps1 when phone-url.txt is not set."
+  "version": "2.2.1",
+  "notes": "Owner-only control panel, reminders to the person on the task, merge on sync, backups with rotation, activity log, per-person daily summary, update channel, offline queue."
 }
