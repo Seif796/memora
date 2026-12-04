@@ -87,8 +87,9 @@ function hasValidSyncKey(req) {
 }
 
 const PHONE_URL_FILE = path.join(__dirname, 'Secert', 'phone-url.txt');
-const REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/Seif796/memora/main/version.json';
-const REMOTE_TARBALL_URL = 'https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz';
+const UPDATE_CHANNEL = (process.env.UPDATE_CHANNEL || 'main').trim() || 'main';
+const REMOTE_VERSION_URL = `https://raw.githubusercontent.com/Seif796/memora/${UPDATE_CHANNEL}/version.json`;
+const REMOTE_TARBALL_URL = `https://github.com/Seif796/memora/archive/refs/heads/${UPDATE_CHANNEL}.tar.gz`;
 
 function getBackupUrl() {
     return (process.env.BACKUP_URL || '').replace(/\/+$/, '');
@@ -169,14 +170,58 @@ function verifyPassword(password, storedHash) {
     return crypto.timingSafeEqual(derived, keyBuf);
 }
 
+function logEvent(kind, userId, detail) {
+    try {
+        const f = path.join(__dirname, 'Secert', 'memora-events.json');
+        let arr = [];
+        try { arr = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { arr = []; }
+        if (!Array.isArray(arr)) arr = [];
+        arr.push({ ts: new Date().toISOString(), kind: String(kind), userId: userId || null, detail: String(detail || '').slice(0, 120) });
+        if (arr.length > 500) arr = arr.slice(-500);
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, JSON.stringify(arr), 'utf8');
+    } catch (e) { console.error('[Log]', e.message); }
+}
+function backupDb() {
+    try {
+        const dir = path.join(__dirname, 'Backups');
+        const src = path.join(__dirname, 'Secert', 'memora-db.json');
+        if (!fs.existsSync(src)) return null;
+        fs.mkdirSync(dir, { recursive: true });
+        const name = 'memora-db-' + new Date().toISOString().slice(0, 10) + '.json';
+        const dst = path.join(dir, name);
+        if (!fs.existsSync(dst)) fs.copyFileSync(src, dst);
+        const old = fs.readdirSync(dir).filter((f) => /^memora-db-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
+        while (old.length > 7) { try { fs.unlinkSync(path.join(dir, old.shift())); } catch (e) {} }
+        return name;
+    } catch (e) { console.error('[Backup]', e.message); return null; }
+}
+
 function publicUser(user) {
     return {
         id: user.id,
         username: user.username,
         email: user.email,
         phone: user.phone || '',
-        role: user.role || 'user'
+        role: isOwnerEmail(user.email) ? 'admin' : 'user'
     };
+}
+
+function getOwnerEmail() {
+    let users = [];
+    try { const d = db.readDb(); users = Array.isArray(d.users) ? d.users : []; } catch {}
+    const envEmail = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+    if (envEmail && users.some((u) => String(u.email || '').toLowerCase() === envEmail)) return envEmail;
+    if (!users.length) return envEmail;
+    const pick = users.reduce((a, b) => (Number(a.id) <= Number(b.id) ? a : b));
+    return pick ? String(pick.email || '').toLowerCase() : envEmail;
+}
+function isOwnerEmail(email) {
+    const owner = getOwnerEmail();
+    return !!owner && String(email || '').trim().toLowerCase() === owner;
+}
+function isOwnerUser(user) {
+    return !!user && isOwnerEmail(user.email);
 }
 
 function getAuthUser(req) {
@@ -552,7 +597,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/receive/archive') {
         const user = getAuthUser(req);
-        if (!(user && user.role === 'admin') && !hasValidSyncKey(req)) {
+        if (!isOwnerUser(user) && !hasValidSyncKey(req)) {
             return sendJson(res, 401, { error: 'Unauthorized' });
         }
         try {
@@ -576,6 +621,24 @@ const server = http.createServer(async (req, res) => {
         }
     }
 
+function dbStamp(r) {
+    return Number(r.updatedAt || r.createdAt || 0) || Number(r.id) || 0;
+}
+function mergeList(a, b) {
+    const out = Array.isArray(a) ? a.slice() : [];
+    for (const r of (Array.isArray(b) ? b : [])) {
+        if (!r || r.id == null) continue;
+        const i = out.findIndex((x) => x && String(x.id) === String(r.id));
+        if (i < 0) out.push(r);
+        else if (dbStamp(r) > dbStamp(out[i])) out[i] = r;
+    }
+    return out;
+}
+function mergeDb(local, remote) {
+    const m = Object.assign({}, local);
+    for (const k of ['users', 'tasks', 'otps', 'sessions']) m[k] = mergeList(local[k], remote[k]);
+    return m;
+}
     if (req.method === 'POST' && pathname === '/api/sync') {
         if (!hasValidSyncKey(req)) {
             reportSecurityEvent(req, 'Invalid Sync Key', 'Attempted /api/sync with invalid x-sync-key');
@@ -584,7 +647,8 @@ const server = http.createServer(async (req, res) => {
         try {
             const body = await readBody(req);
             if (body && body.db && Array.isArray(body.db.users)) {
-                db.writeDb(body.db);
+                const merged = mergeDb(db.readDb(), body.db);
+                db.writeDb(merged);
                 return sendJson(res, 200, { ok: true });
             }
             return sendJson(res, 400, { error: 'Invalid sync payload' });
@@ -619,7 +683,7 @@ const server = http.createServer(async (req, res) => {
     // Apply update (Admin only)
     if (req.method === 'POST' && pathname === '/api/update/apply') {
         const user = getAuthUser(req);
-        if (!user || user.role !== 'admin') {
+        if (!isOwnerUser(user)) {
             reportSecurityEvent(req, 'Unauthorized Update Attempt', `User: ${user ? user.email : 'anonymous'}`);
             return sendJson(res, 403, { error: 'Admin access required to update the system' });
         }
@@ -636,7 +700,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/whatsapp/status') {
         const user = getAuthUser(req);
-        if (!user || user.role !== 'admin') {
+        if (!isOwnerUser(user)) {
             return sendJson(res, 403, { error: 'Admin access required' });
         }
         return sendJson(res, 200, getWhatsAppStatus());
@@ -676,6 +740,7 @@ const server = http.createServer(async (req, res) => {
                 createdAt: new Date().toISOString()
             };
             data.users.push(newUser);
+            logEvent('signup', newUser.id, newUser.email);
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
             saveAndSync(data);
@@ -740,6 +805,7 @@ const server = http.createServer(async (req, res) => {
 
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
+            logEvent('login', user.id, identifier);
             saveAndSync(data);
 
             return sendJson(res, 200, { token, user: publicUser(user) });
@@ -815,7 +881,7 @@ const server = http.createServer(async (req, res) => {
     // Admin Control Panel routes
     if (pathname.startsWith('/api/admin')) {
         const user = getAuthUser(req);
-        if (!user || user.role !== 'admin') {
+        if (!isOwnerUser(user)) {
             reportSecurityEvent(req, 'Unauthorized Admin Probe', `Blocked access to ${pathname} by ${user ? user.email : 'anonymous'}`);
             return sendJson(res, 403, { error: 'Admin access required' });
         }
@@ -832,6 +898,7 @@ const server = http.createServer(async (req, res) => {
                     PORT: Number(process.env.PORT) || 3000,
                     BACKUP_URL: getBackupUrl(),
                     ALLOW_SIGNUP: process.env.ALLOW_SIGNUP === 'true',
+                    UPDATE_CHANNEL: UPDATE_CHANNEL,
                     REQUIRE_OTP: process.env.REQUIRE_OTP === 'true',
                     ENABLE_WHATSAPP: process.env.ENABLE_WHATSAPP === 'true',
                     WHATSAPP_BOT_PHONE: process.env.WHATSAPP_BOT_PHONE || '',
@@ -853,6 +920,7 @@ const server = http.createServer(async (req, res) => {
                 if (body.TELEGRAM_BOT_TOKEN) allowed.TELEGRAM_BOT_TOKEN = String(body.TELEGRAM_BOT_TOKEN).trim();
 
                 updateEnv(allowed);
+                logEvent('settings', user.id, Object.keys(allowed).join(','));
                 return sendJson(res, 200, { ok: true, message: 'Settings saved to Secert/.env' });
             } catch (err) {
                 return sendJson(res, 400, { error: err.message });
@@ -866,7 +934,7 @@ const server = http.createServer(async (req, res) => {
                 const email = String(body.email || '').trim().toLowerCase();
                 const phone = normalizePhone(body.phone || '');
                 const password = String(body.password || '');
-                const role = body.role === 'admin' ? 'admin' : 'user';
+                const role = 'user';
 
                 if (!username || !email || password.length < 10) {
                     return sendJson(res, 400, { error: 'Username, email, and password (min 10 chars) required' });
@@ -901,6 +969,12 @@ const server = http.createServer(async (req, res) => {
             const data = db.readDb();
             const target = data.users.find((u) => u.id === targetId);
             if (!target) return sendJson(res, 404, { error: 'User not found' });
+            if (isOwnerEmail(target.email) && body.role && body.role !== 'admin') {
+                return sendJson(res, 400, { error: 'The owner account cannot be demoted.' });
+            }
+            if (body.role === 'admin' && !isOwnerEmail(target.email)) {
+                return sendJson(res, 400, { error: 'Only the owner is admin on this server.' });
+            }
             if (body.role === 'admin' || body.role === 'user') target.role = body.role;
             if (body.password && String(body.password).length >= 4) {
                 target.passwordHash = hashPassword(String(body.password));
@@ -911,6 +985,10 @@ const server = http.createServer(async (req, res) => {
 
         if (userMatch && req.method === 'DELETE') {
             const targetId = Number(userMatch[1]);
+            const ownerCheck = db.readDb().users.find((u) => u.id === targetId);
+            if (ownerCheck && isOwnerEmail(ownerCheck.email)) {
+                return sendJson(res, 400, { error: 'The owner account cannot be deleted.' });
+            }
             if (targetId === user.id) {
                 return sendJson(res, 400, { error: 'Cannot delete your own admin account' });
             }
@@ -929,6 +1007,17 @@ const server = http.createServer(async (req, res) => {
             data.tasks = data.tasks.filter((t) => t.id !== taskId);
             saveAndSync(data);
             return sendJson(res, 200, { ok: true });
+        }
+
+        if (req.method === "POST" && pathname === "/api/admin/tasks/broadcast") {
+            const b = await readBody(req), t = String(b.title || "").trim();
+            if (!t) return sendJson(res, 400, { error: "Task title is required" });
+            const ms = b.dueAt ? Date.parse(b.dueAt) : NaN, dueAt = Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+            const d = db.readDb(), all = Array.isArray(d.users) ? d.users : [], us = all.filter((u) => u && u.id);
+            if (!us.length) return sendJson(res, 400, { error: "There are no accounts yet" });
+            us.forEach((u, i) => d.tasks.unshift({ id: Date.now() + i, userId: u.id, title: t, note: String(b.note || "").trim(), placeName: "", lat: null, lng: null, radius: 200, dueAt, reminded: false, done: false, notified: false, createdAt: new Date().toISOString(), fromAdmin: true }));
+            saveAndSync(d);
+            return sendJson(res, 200, { ok: true, created: us.length, accounts: all.length, skipped: all.length - us.length });
         }
 
         if (req.method === 'POST' && pathname === '/api/admin/telegram-test') {
@@ -996,6 +1085,7 @@ const server = http.createServer(async (req, res) => {
                 };
 
                 data.tasks.unshift(newTask);
+                logEvent('task', user.id, title);
                 saveAndSync(data);
 
                 const placeLabel = newTask.placeName ? `\nPlace: ${newTask.placeName}` : '';
@@ -1116,6 +1206,12 @@ function checkDailySummary() {
             if (open.length === 0) continue;
             const overdue = open.filter((t) => t.dueAt && Date.parse(t.dueAt) < Date.now() && dayKey(Date.parse(t.dueAt)) !== today).length;
             const dueToday = open.filter((t) => t.dueAt && dayKey(Date.parse(t.dueAt)) === today).length;
+            if (user.tgChatId && String(user.tgChatId) !== String(process.env.TELEGRAM_CHAT_ID || '')) {
+                const mine = ["صباح الخير " + user.username, open.length + " مهمة مفتوحة، " + dueToday + " النهارده، " + overdue + " متأخرة"];
+                open.slice(0, 6).forEach((t) => mine.push("- " + t.title));
+                if (open.length > 6) mine.push("...و " + (open.length - 6) + " كمان");
+                sendTelegramMessage(mine.join("\n").slice(0, 1200), String(user.tgChatId)).catch(() => {});
+            }
             lines.push(`\n${user.username}: ${open.length} open, ${overdue} overdue, ${dueToday} due today`);
             open.slice(0, 5).forEach((t) => lines.push(`- ${t.title}`));
             if (open.length > 5) lines.push(`...and ${open.length - 5} more`);
@@ -1135,6 +1231,8 @@ server.listen(PORT, '0.0.0.0', () => {
     });
     initTelegramBot();
     setInterval(checkDueReminders, 30 * 1000);
+    backupDb();
+    setInterval(backupDb, 6 * 60 * 60 * 1000);
     setInterval(checkDailySummary, 5 * 60 * 1000);
     startUsbCollector();
     syncReceiveFolder().then((files) => {
