@@ -1,4 +1,4 @@
 ﻿{
-  "version": "2.1.8",
-  "notes": "USB no-password mode: phone Telegram approval only (memora-nopass-files.zip)."
+  "version": "2.1.9",
+  "notes": "Added Approve.bat drop-in phone approval gate and updated usb-security.ps1 (memora-anyfolder.zip)."
 }

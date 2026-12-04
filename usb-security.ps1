@@ -12,7 +12,8 @@ function Get-UsbRoot {
     if ($TargetRoot -and (Test-Path -LiteralPath $TargetRoot)) {
         return ((Resolve-Path -LiteralPath $TargetRoot).Path.TrimEnd('\') + '\')
     }
-    $scriptRoot = Split-Path -Parent $MyInvocation.ScriptName
+    $scriptRoot = $PSScriptRoot
+    if (-not $scriptRoot) { $scriptRoot = Split-Path -Parent $MyInvocation.ScriptName }
     if (-not $scriptRoot) { $scriptRoot = (Get-Location).Path }
     return ($scriptRoot.TrimEnd('\') + '\')
 }
@@ -103,7 +104,7 @@ function Request-PhoneApproval {
         Write-Host "=========================================" -ForegroundColor Yellow
         Write-Host "   PHONE APPROVAL IS NOT SET UP YET" -ForegroundColor Yellow
         Write-Host "=========================================" -ForegroundColor Yellow
-        Write-Host " This USB has no password and no phone server saved," -ForegroundColor Yellow
+        Write-Host " This folder has no password and no phone server saved," -ForegroundColor Yellow
         Write-Host " so right now nothing checks who is opening it." -ForegroundColor Yellow
         Write-Host " Needed file: Secert\phone-url.txt" -ForegroundColor Yellow
         Write-Host " Example:     http://192.168.1.5:3000" -ForegroundColor Yellow
@@ -155,7 +156,7 @@ function Request-PhoneApproval {
         Write-SecurityLog "Phone approval failed ($($_.Exception.Message)); access denied."
         Write-Host "[ERROR] Could not reach the phone server at $($phoneUrl), access denied." -ForegroundColor Red
         Write-Host "Start the Memora server on your phone (Termux) and keep both on the same network." -ForegroundColor Yellow
-        Write-Host "If the address changed, edit Secert\phone-url.txt on this USB (plain text, no password)." -ForegroundColor Yellow
+        Write-Host "If the address changed, edit Secert\phone-url.txt in this folder (plain text, no password)." -ForegroundColor Yellow
     }
     Start-Sleep -Seconds 3
     return $false
