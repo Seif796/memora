@@ -2,7 +2,8 @@
     [Parameter(Position = 0)]
     [ValidateSet('Verify', 'Menu')]
     [string]$Mode = 'Menu',
-    [string]$TargetRoot = ''
+    [string]$TargetRoot = '',
+    [string]$Launcher = 'USB Vault'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -181,6 +182,56 @@ function Invoke-VerifyPassword {
     return $false
 }
 
+function Request-PhoneApproval {
+    param([string]$Launcher = 'USB Vault')
+    # Asks the phone (Termux server -> Telegram bot) for Approve / Deny. Fail closed.
+    $phoneFile = Join-Path $Root 'Secert\phone-url.txt'
+    $phoneUrl = ''
+    if (Test-Path -LiteralPath $phoneFile) { $phoneUrl = (Get-Content -LiteralPath $phoneFile -Raw).Trim().TrimEnd('/') }
+    if (-not $phoneUrl) {
+        Write-Host "[WARNING] No phone server saved (Secert\phone-url.txt). Phone approval skipped." -ForegroundColor Yellow
+        Write-SecurityLog "Phone approval skipped: no phone-url.txt."
+        return $true
+    }
+    $ip = ''
+    try { $ip = (Invoke-RestMethod -Uri 'https://api.ipify.org' -TimeoutSec 4).ToString().Trim() } catch {}
+    if (-not $ip) {
+        try { $ip = ([Net.Dns]::GetHostAddresses($env:COMPUTERNAME) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1).ToString() } catch { $ip = 'unknown' }
+    }
+    $folderText = "$Launcher on $Root"
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $body = @{ deviceName = $env:COMPUTERNAME; userName = $env:USERNAME; folder = $folderText; ip = $ip; direct = $true } | ConvertTo-Json
+        $resp = Invoke-RestMethod -Uri "$phoneUrl/api/device/request-approval" -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 10
+        $id = $resp.requestId
+        if (-not $id) { throw 'No request id returned.' }
+        Write-SecurityLog "Phone approval requested for $Launcher (IP $ip)."
+        Write-Host "[WAIT] Approval request sent to Telegram. Approve it on your phone..." -ForegroundColor Cyan
+        for ($t = 0; $t -lt 60; $t++) {
+            Start-Sleep -Seconds 3
+            $st = Invoke-RestMethod -Uri "$phoneUrl/api/device/status?id=$id" -TimeoutSec 8
+            if ($st.status -eq 'approved') {
+                Write-SecurityLog "Phone approval GRANTED for $Launcher."
+                Write-Host "[APPROVED] Access granted from phone." -ForegroundColor Green
+                return $true
+            }
+            if ($st.status -eq 'denied') {
+                Write-SecurityLog "Phone approval DENIED for $Launcher."
+                Write-Host "[DENIED] Access denied from phone." -ForegroundColor Red
+                Start-Sleep -Seconds 3
+                return $false
+            }
+        }
+        Write-SecurityLog "Phone approval TIMED OUT for $Launcher."
+        Write-Host "[TIMEOUT] No answer from phone. Access denied." -ForegroundColor Red
+    } catch {
+        Write-SecurityLog "Phone approval failed ($($_.Exception.Message)); access denied."
+        Write-Host "[ERROR] Could not reach the phone server. Access denied." -ForegroundColor Red
+    }
+    Start-Sleep -Seconds 3
+    return $false
+}
+
 function Set-VaultLock {
     param([bool]$Lock)
     $changed = 0
@@ -343,11 +394,15 @@ function Show-SecurityLog {
 
 if ($Mode -eq 'Verify') {
     $ok = Invoke-VerifyPassword
+    if ($ok) { $ok = Request-PhoneApproval -Launcher $Launcher }
     if ($ok) { exit 0 } else { exit 1 }
 }
 
 # Interactive Security Vault Menu
 if (-not (Invoke-VerifyPassword)) {
+    exit 1
+}
+if (-not (Request-PhoneApproval -Launcher $Launcher)) {
     exit 1
 }
 

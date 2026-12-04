@@ -10,7 +10,7 @@ set "TMP=%~dp0.tmp"
 
 rem ---- USB security check (same as the old 1-Start-Memora.bat) ----
 if exist "%~dp0usb-security.ps1" (
-    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0usb-security.ps1" -Mode Verify -TargetRoot "%~dp0."
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0usb-security.ps1" -Mode Verify -TargetRoot "%~dp0." -Launcher "Start-All-Memora.bat"
     if errorlevel 1 (
         echo.
         pause

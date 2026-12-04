@@ -1,4 +1,4 @@
-{
-  "version": "2.1.6",
-  "notes": "Security fixes: interactive USB drive selection, no hardcoded USB password, Telegram owner chat ID enforcement, CORS restriction, 30-day sessions, 10-char min passwords, and admin-only endpoints."
+﻿{
+  "version": "2.1.7",
+  "notes": "Applied memora-approval.zip updates across launchers, usb-security.ps1, server.js, and telegram.js."
 }

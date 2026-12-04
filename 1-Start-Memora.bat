@@ -7,7 +7,7 @@ set "TMP=%~dp0.tmp"
 color 0B
 
 if exist "%~dp0usb-security.ps1" (
-    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0usb-security.ps1" -Mode Verify -TargetRoot "%~dp0."
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0usb-security.ps1" -Mode Verify -TargetRoot "%~dp0." -Launcher "1-Start-Memora.bat"
     if errorlevel 1 (
         echo.
         pause

@@ -44,7 +44,7 @@ if not defined USB_ROOT (
 cd /d "%USB_ROOT%"
 
 if exist "%USB_ROOT%usb-security.ps1" (
-    powershell -NoProfile -ExecutionPolicy Bypass -File "%USB_ROOT%usb-security.ps1" -Mode Verify -TargetRoot "%USB_ROOT%."
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%USB_ROOT%usb-security.ps1" -Mode Verify -TargetRoot "%USB_ROOT%." -Launcher "2-Update-USB-From-GitHub.bat"
     if errorlevel 1 (
         echo.
         pause

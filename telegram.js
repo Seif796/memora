@@ -99,20 +99,26 @@ async function sendTelegramMessage(text, chatIdOverride, extraPayload) {
     }
 }
 
-async function sendDeviceApprovalRequest(requestId, deviceName, userName, chatIdOverride) {
+async function sendDeviceApprovalRequest(requestId, deviceName, userName, chatIdOverride, extra) {
+    const folder = String((extra && extra.folder) || '').slice(0, 200);
+    const ip = String((extra && extra.ip) || '').slice(0, 100);
     deviceApprovals.set(requestId, {
         status: 'pending',
         deviceName,
         userName,
+        folder,
+        ip,
         createdAt: Date.now()
     });
 
     const text = [
         'Memora Device Access Request',
+        folder ? `Someone wants to open: ${folder}` : 'Someone wants to open Memora',
+        ip ? `IP: ${ip}` : '',
         `Device: ${deviceName}`,
         `Windows User: ${userName}`,
-        'Do you approve opening Memora on this device?'
-    ].join('\n');
+        'Do you approve?'
+    ].filter(Boolean).join('\n');
 
     const res = await sendTelegramMessage(text, chatIdOverride || null, {
         reply_markup: {
@@ -132,7 +138,12 @@ async function sendDeviceApprovalRequest(requestId, deviceName, userName, chatId
 
 function getDeviceApprovalStatus(requestId) {
     const entry = deviceApprovals.get(requestId);
-    return entry ? entry.status : 'pending';
+    if (!entry) return 'pending';
+    // A request nobody answered within 3 minutes counts as denied.
+    if (entry.status === 'pending' && entry.createdAt && Date.now() - entry.createdAt > 180000) {
+        entry.status = 'denied';
+    }
+    return entry.status;
 }
 
 async function handleBotCommands() {
@@ -170,7 +181,11 @@ async function handleBotCommands() {
                 try {
                     if (value && (action === 'approve' || action === 'deny')) {
                         const status = action === 'approve' ? 'approved' : 'denied';
-                        const existing = deviceApprovals.get(value) || {};
+                        const existing = deviceApprovals.get(value);
+                        if (!existing || existing.status !== 'pending') {
+                            await tgRequest('answerCallbackQuery', { callback_query_id: cb.id, text: 'Request expired or already answered.' }).catch(() => {});
+                            continue;
+                        }
                         deviceApprovals.set(value, { ...existing, status });
 
                         await tgRequest('answerCallbackQuery', {
@@ -354,7 +369,7 @@ async function runTextCommand(rawText, chatId) {
             await sendTelegramMessage('No pending device approval requests right now.', chatId);
         } else {
             for (const item of pendingList) {
-                await sendDeviceApprovalRequest(item.reqId, item.deviceName, item.userName, chatId);
+                await sendDeviceApprovalRequest(item.reqId, item.deviceName, item.userName, chatId, { folder: item.folder, ip: item.ip });
             }
         }
     } else if (cmd === '/receive' || cmd === '/recive') {

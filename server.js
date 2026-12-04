@@ -457,6 +457,8 @@ const server = http.createServer(async (req, res) => {
             const body = await readBody(req);
             const deviceName = String(body.deviceName || 'Unknown PC').trim();
             const userName = String(body.userName || 'Unknown User').trim();
+            const folder = String(body.folder || '').trim().slice(0, 200);
+            const ip = String(body.ip || '').trim().slice(0, 100);
 
             if (!body.direct && fs.existsSync(PHONE_URL_FILE)) {
                 const phoneUrl = fs.readFileSync(PHONE_URL_FILE, 'utf8').trim().replace(/\/+$/, '');
@@ -465,7 +467,7 @@ const server = http.createServer(async (req, res) => {
                         const fwd = await fetch(`${phoneUrl}/api/device/request-approval`, {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ deviceName, userName, direct: true }),
+                            body: JSON.stringify({ deviceName, userName, folder, ip, direct: true }),
                             signal: AbortSignal.timeout(4000)
                         });
                         if (fwd.ok) {
@@ -477,7 +479,7 @@ const server = http.createServer(async (req, res) => {
             }
 
             const requestId = crypto.randomBytes(8).toString('hex');
-            await sendDeviceApprovalRequest(requestId, deviceName, userName);
+            await sendDeviceApprovalRequest(requestId, deviceName, userName, null, { folder, ip });
             return sendJson(res, 200, { requestId, status: 'pending' });
         } catch (err) {
             return sendJson(res, 500, { error: err.message });
