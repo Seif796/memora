@@ -271,6 +271,9 @@ async function runTextCommand(rawText, chatId) {
     const cmd = parts[0].toLowerCase();
     const arg = rawText.slice(parts[0].length).trim();
     const store = db.readDb();
+    const ownChat = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+    const OWNER_ONLY = ["/admin", "/backup", "/update", "/restart", "/receive", "/recive", "/check", "/adminre", "/link", "/people", "/remove", "/addall", "/publish"];
+    if (!ownChat && OWNER_ONLY.indexOf(cmd) > -1) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
 
     if (cmd === '/start' || cmd === '/menu') {
         await sendTelegramMessage(
@@ -436,7 +439,78 @@ async function runTextCommand(rawText, chatId) {
         } catch (err) {
             await sendTelegramMessage(`Update failed: ${err.message}`, chatId);
         }
-    } else if (cmd === '/stats') {
+    } else if (cmd === "/publish") {
+        const own = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+        if (!own) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
+        const pf = require("fs"), pc = require("child_process"), sc = process.env.HOME + "/memora-publish.js";
+        if (!pf.existsSync(sc)) return await sendTelegramMessage("مفيش ملف النشر لسه.", chatId);
+        let out = "";
+        try {
+            out = pc.execFileSync(process.execPath, [sc].concat(arg.trim() === "go" ? ["--go"] : []), { timeout: 120000 }).toString();
+        } catch (e) {
+            out = String((e.stdout || "") + (e.stderr || "")) || String(e.message || "");
+        }
+        await sendTelegramMessage((out.trim() || "تم.").slice(0, 3800), chatId);
+        } else if (cmd === "/link") {
+        const bits = arg.trim().split(/\s+/).filter(Boolean);
+        if (bits.length !== 2) return await sendTelegramMessage("الطريقة: /link الإيميل ايدي الشات", chatId);
+        const em = bits[0].toLowerCase(), cid = bits[1];
+        const u = (store.users || []).find((x) => x && String(x.email || "").toLowerCase() === em);
+        if (!u) return await sendTelegramMessage("مفيش حساب بالإيميل ده.", chatId);
+        u.tgChatId = cid;
+        db.writeDb(store);
+        await sendTelegramMessage("تمام، تذكيرات " + em + " هتوصله على الشات " + cid + ".", chatId);
+        } else if (cmd === "/backups") {
+        const o3 = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+        if (!o3) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
+        const fs3 = require("fs"), p3 = require("path"), d3 = p3.join(__dirname, "Backups");
+        const l3 = fs3.existsSync(d3) ? fs3.readdirSync(d3).filter((f) => f.indexOf("memora-db-") === 0).sort().reverse() : [];
+        await sendTelegramMessage(l3.length ? "النسخ الاحتياطية:\n" + l3.join("\n") + "\n\nللرجوع: /restore " + l3[0] : "مفيش نسخ لسه.", chatId);
+    } else if (cmd === "/restore") {
+        const o3 = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+        if (!o3) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
+        const fs4 = require("fs"), p4 = require("path"), d4 = p4.join(__dirname, "Backups");
+        const n4 = arg.trim().replace(/[^0-9a-zA-Z._-]/g, ""), f4 = p4.join(d4, n4);
+        if (!n4 || !fs4.existsSync(f4)) return await sendTelegramMessage("مفيش نسخة بالاسم ده. اكتب /backups.", chatId);
+        fs4.copyFileSync(f4, p4.join(__dirname, "Secert", "memora-db.json"));
+        await sendTelegramMessage("رجعت للنسخة " + n4 + ".", chatId);
+    } else if (cmd === "/log") {
+        const o3 = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+        if (!o3) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
+        const fs5 = require("fs"), p5 = require("path");
+        let a5 = [];
+        try { a5 = JSON.parse(fs5.readFileSync(p5.join(__dirname, "Secert", "memora-events.json"), "utf8")); } catch (e) { a5 = []; }
+        if (!Array.isArray(a5) || !a5.length) return await sendTelegramMessage("مفيش سجل لسه.", chatId);
+        const t5 = a5.slice(-15).reverse().map((e) => String(e.ts || "").slice(5, 16).replace("T", " ") + "  " + e.kind + "  " + (e.detail || ""));
+        await sendTelegramMessage(t5.join("\n").slice(0, 3800), chatId);
+        } else if (cmd === "/addall") {
+        const usage = "الطريقة: /addall المهمة @ 21:30";
+        let title = arg, when = "", dueAt = null, dueTxt = "";
+        const at = arg.lastIndexOf("@");
+        if (at > -1) { title = arg.slice(0, at).trim(); when = arg.slice(at + 1).trim(); }
+        if (!title) return await sendTelegramMessage(usage, chatId);
+        if (when) {
+            const m = when.match(/^(\d{1,2})[:.](\d{2})$/);
+            const hh = m ? +m[1] : -1, mm = m ? +m[2] : -1;
+            if (!m || hh > 23 || mm > 59) return await sendTelegramMessage(usage, chatId);
+            const now = new Date(), d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+            if (d <= now) d.setDate(d.getDate() + 1);
+            dueAt = d.toISOString();
+            dueTxt = " هتوصل " + String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0") + " يوم " + d.getDate() + "/" + (d.getMonth() + 1);
+        }
+        const us = (store.users || []).filter((u) => u && u.id);
+        if (!us.length) return await sendTelegramMessage("مفيش حسابات لسه.", chatId);
+        if (!store.tasks) store.tasks = [];
+        const t0 = Date.now();
+        let added = 0, skipped = 0, n = 0;
+        for (const u of us) {
+            if (store.tasks.some((t) => t && t.userId === u.id && String(t.title || "").trim() === title && !t.done)) { skipped++; continue; }
+            store.tasks.unshift({ id: t0 + n, userId: u.id, title: title, note: "", placeName: "", lat: null, lng: null, radius: 200, dueAt: dueAt, reminded: false, done: false, notified: false, createdAt: new Date().toISOString(), fromAdmin: true });
+            added++; n++;
+        }
+        if (added) db.writeDb(store);
+        await sendTelegramMessage("اتبعتت لـ " + added + " حساب، واتخطى " + skipped + " عندهم نفس المهمة." + dueTxt, chatId);
+        } else if (cmd === '/stats') {
         const doneCount = store.tasks.filter((t) => t.done).length;
         await sendTelegramMessage(
             `Memora Stats:\nUsers: ${store.users.length}\nTasks: ${store.tasks.length} (${doneCount} done)`,
@@ -460,6 +534,7 @@ function syncBotCommandsMenu() {
     if (!getBotToken()) return;
     tgRequest('setMyCommands', {
         commands: [
+            { command: "addall", description: "مهمة لكل الحسابات (مثال: /addall شراء لبن @ 21:30)" },
             { command: 'start', description: 'فتح لوحة التحكم والأزرار التفاعلية' },
             { command: 'menu', description: 'عرض قائمة التحكم السريعة' },
             { command: 'stats', description: 'عرض عدد المستخدمين والمهام' },
