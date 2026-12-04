@@ -1,4 +1,4 @@
 ﻿{
-  "version": "2.1.9",
-  "notes": "Added Approve.bat drop-in phone approval gate and updated usb-security.ps1 (memora-anyfolder.zip)."
+  "version": "2.2.0",
+  "notes": "Added direct Telegram Approve/Deny support in usb-security.ps1 when phone-url.txt is not set."
 }

@@ -23,29 +23,114 @@ $ConfigPath = Join-Path $Root '.memora-security.json'
 $LogPath    = Join-Path $Root '.memora-security.log'
 $PrivateItems = @('Secert', 'Receive', 'notes')
 
+function Get-TelegramConfig {
+    $envFile = Join-Path $Root 'Secert\.env'
+    if (-not (Test-Path -LiteralPath $envFile)) { $envFile = Join-Path $Root '.env' }
+    $token = ''
+    $chatId = ''
+    if (Test-Path -LiteralPath $envFile) {
+        foreach ($line in Get-Content -LiteralPath $envFile -ErrorAction SilentlyContinue) {
+            if ($line -match '^\s*TELEGRAM_BOT_TOKEN\s*=\s*(.+)$') { $token = $Matches[1].Trim().Trim('"').Trim("'") }
+            if ($line -match '^\s*TELEGRAM_CHAT_ID\s*=\s*(.+)$') { $chatId = $Matches[1].Trim().Trim('"').Trim("'") }
+        }
+    }
+    $chatFile = Join-Path $Root 'Secert\chat-id.txt'
+    if (-not $chatId -and (Test-Path -LiteralPath $chatFile)) {
+        $chatId = (Get-Content -LiteralPath $chatFile -Raw).Trim()
+    }
+    return @{ Token = $token; ChatId = $chatId }
+}
+
 function Send-TelegramSecurityAlert {
     param([string]$AlertText)
     try {
-        $envFile = Join-Path $Root 'Secert\.env'
-        if (-not (Test-Path -LiteralPath $envFile)) { $envFile = Join-Path $Root '.env' }
-        $token = ''
-        $chatId = ''
-        if (Test-Path -LiteralPath $envFile) {
-            foreach ($line in Get-Content -LiteralPath $envFile -ErrorAction SilentlyContinue) {
-                if ($line -match '^\s*TELEGRAM_BOT_TOKEN\s*=\s*(.+)$') { $token = $Matches[1].Trim().Trim('"').Trim("'") }
-                if ($line -match '^\s*TELEGRAM_CHAT_ID\s*=\s*(.+)$') { $chatId = $Matches[1].Trim().Trim('"').Trim("'") }
-            }
-        }
-        $chatFile = Join-Path $Root 'Secert\chat-id.txt'
-        if (-not $chatId -and (Test-Path -LiteralPath $chatFile)) {
-            $chatId = (Get-Content -LiteralPath $chatFile -Raw).Trim()
-        }
-        if ($token -and $chatId) {
-            $body = @{ chat_id = $chatId; text = $AlertText } | ConvertTo-Json
+        $tg = Get-TelegramConfig
+        if ($tg.Token -and $tg.ChatId) {
+            $body = @{ chat_id = $tg.ChatId; text = $AlertText } | ConvertTo-Json
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            Invoke-RestMethod -Uri "https://api.telegram.org/bot$token/sendMessage" -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 5 | Out-Null
+            Invoke-RestMethod -Uri "https://api.telegram.org/bot$($tg.Token)/sendMessage" -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 5 | Out-Null
         }
     } catch {}
+}
+
+function Request-DirectTelegramApproval {
+    param([string]$Launcher, [string]$Ip, [string]$Token, [string]$ChatId)
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $reqId = ([guid]::NewGuid().ToString('N')).Substring(0, 12)
+
+        $offset = 0
+        try {
+            $pre = Invoke-RestMethod -Uri "https://api.telegram.org/bot$Token/getUpdates?timeout=0" -TimeoutSec 5
+            if ($pre.ok -and $pre.result.Count -gt 0) {
+                $offset = ($pre.result[-1].update_id) + 1
+            }
+        } catch {}
+
+        $msgText = "Memora Access Request`nDevice: $env:COMPUTERNAME`nUser: $env:USERNAME`nIP: $Ip`nOpened: $Launcher`nFolder: $Root"
+        $payload = @{
+            chat_id = $ChatId
+            text = $msgText
+            reply_markup = @{
+                inline_keyboard = @(
+                    @(
+                        @{ text = 'Approve'; callback_data = "usb_approve:$reqId" },
+                        @{ text = 'Deny'; callback_data = "usb_deny:$reqId" }
+                    )
+                )
+            }
+        } | ConvertTo-Json -Depth 5
+
+        $sent = Invoke-RestMethod -Uri "https://api.telegram.org/bot$Token/sendMessage" -Method Post -ContentType 'application/json' -Body $payload -TimeoutSec 10
+        if (-not $sent.ok) { throw "Telegram sendMessage failed" }
+        $msgId = $sent.result.message_id
+
+        Write-SecurityLog "Direct Telegram approval requested for $Launcher (IP $Ip)."
+        Write-Host "[WAIT] Approval request sent directly to Telegram. Tap Approve or Deny..." -ForegroundColor Cyan
+
+        for ($t = 0; $t -lt 90; $t++) {
+            $updates = Invoke-RestMethod -Uri "https://api.telegram.org/bot$Token/getUpdates?offset=$offset&timeout=2" -TimeoutSec 8
+            if ($updates.ok -and $updates.result) {
+                foreach ($u in $updates.result) {
+                    $offset = [math]::Max($offset, [long]$u.update_id + 1)
+                    if ($u.callback_query) {
+                        $cb = $u.callback_query
+                        $cbChat = [string]$cb.message.chat.id
+                        if ($cbChat -ne $ChatId) { continue }
+                        $cbData = [string]$cb.data
+                        if ($cbData -eq "usb_approve:$reqId" -or $cbData -eq "usb_deny:$reqId") {
+                            $approved = ($cbData -eq "usb_approve:$reqId")
+                            $decisionText = if ($approved) { 'APPROVED' } else { 'DENIED' }
+                            try {
+                                $ansBody = @{ callback_query_id = $cb.id; text = "Decision: $decisionText" } | ConvertTo-Json
+                                Invoke-RestMethod -Uri "https://api.telegram.org/bot$Token/answerCallbackQuery" -Method Post -ContentType 'application/json' -Body $ansBody -TimeoutSec 5 | Out-Null
+                                $editBody = @{ chat_id = $ChatId; message_id = $msgId; text = "$msgText`n`nDecision: $decisionText" } | ConvertTo-Json
+                                Invoke-RestMethod -Uri "https://api.telegram.org/bot$Token/editMessageText" -Method Post -ContentType 'application/json' -Body $editBody -TimeoutSec 5 | Out-Null
+                            } catch {}
+                            if ($approved) {
+                                Write-SecurityLog "Direct Telegram approval GRANTED for $Launcher."
+                                Write-Host "[APPROVED] Access granted from Telegram." -ForegroundColor Green
+                                return $true
+                            } else {
+                                Write-SecurityLog "Direct Telegram approval DENIED for $Launcher."
+                                Write-Host "[DENIED] Access denied from Telegram." -ForegroundColor Red
+                                Start-Sleep -Seconds 3
+                                return $false
+                            }
+                        }
+                    }
+                }
+            }
+            Start-Sleep -Seconds 1
+        }
+        Write-SecurityLog "Direct Telegram approval TIMED OUT for $Launcher."
+        Write-Host "[TIMEOUT] No answer from Telegram. Access denied." -ForegroundColor Red
+    } catch {
+        Write-SecurityLog "Direct Telegram approval failed ($($_.Exception.Message))."
+        Write-Host "[ERROR] Telegram approval failed: $($_.Exception.Message)" -ForegroundColor Red
+    }
+    Start-Sleep -Seconds 3
+    return $false
 }
 
 function Write-SecurityLog {
@@ -96,17 +181,27 @@ function Save-PhoneUrl {
 function Request-PhoneApproval {
     param([string]$Launcher = 'USB Vault')
     # Asks the phone (Termux server -> Telegram bot) for Approve / Deny. Fail closed.
+    $ip = ''
+    try { $ip = (Invoke-RestMethod -Uri 'https://api.ipify.org' -TimeoutSec 4).ToString().Trim() } catch {}
+    if (-not $ip) {
+        try { $ip = ([Net.Dns]::GetHostAddresses($env:COMPUTERNAME) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1).ToString() } catch { $ip = 'unknown' }
+    }
+
     $phoneFile = Join-Path $Root 'Secert\phone-url.txt'
     $phoneUrl = ''
     if (Test-Path -LiteralPath $phoneFile) { $phoneUrl = (Get-Content -LiteralPath $phoneFile -Raw).Trim().TrimEnd('/') }
     if (-not $phoneUrl) {
+        $tg = Get-TelegramConfig
+        if ($tg.Token -and $tg.ChatId) {
+            return (Request-DirectTelegramApproval -Launcher $Launcher -Ip $ip -Token $tg.Token -ChatId $tg.ChatId)
+        }
         Write-Host ""
         Write-Host "=========================================" -ForegroundColor Yellow
         Write-Host "   PHONE APPROVAL IS NOT SET UP YET" -ForegroundColor Yellow
         Write-Host "=========================================" -ForegroundColor Yellow
         Write-Host " This folder has no password and no phone server saved," -ForegroundColor Yellow
         Write-Host " so right now nothing checks who is opening it." -ForegroundColor Yellow
-        Write-Host " Needed file: Secert\phone-url.txt" -ForegroundColor Yellow
+        Write-Host " Needed file: Secert\phone-url.txt (or TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID in Secert\.env)" -ForegroundColor Yellow
         Write-Host " Example:     http://192.168.1.5:3000" -ForegroundColor Yellow
         Write-Host ""
         $ans = Read-Host "Set up phone approval now? (Y/N)"
@@ -120,11 +215,6 @@ function Request-PhoneApproval {
             Start-Sleep -Seconds 3
             return $true
         }
-    }
-    $ip = ''
-    try { $ip = (Invoke-RestMethod -Uri 'https://api.ipify.org' -TimeoutSec 4).ToString().Trim() } catch {}
-    if (-not $ip) {
-        try { $ip = ([Net.Dns]::GetHostAddresses($env:COMPUTERNAME) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1).ToString() } catch { $ip = 'unknown' }
     }
     $folderText = "$Launcher on $Root"
     try {
