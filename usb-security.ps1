@@ -59,31 +59,6 @@ function Write-SecurityLog {
     } catch {}
 }
 
-function Get-LegacySha256Hash {
-    param([string]$Password, [string]$SaltBase64)
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes($SaltBase64 + ':' + $Password)
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try { return [Convert]::ToBase64String($sha.ComputeHash($bytes)) } finally { $sha.Dispose() }
-}
-
-function Get-SaltedHash {
-    param([string]$Password, [string]$SaltBase64)
-    $salt = [Convert]::FromBase64String($SaltBase64)
-    $kdf = New-Object System.Security.Cryptography.Rfc2898DeriveBytes($Password, $salt, 200000)
-    try { return [Convert]::ToBase64String($kdf.GetBytes(32)) } finally { $kdf.Dispose() }
-}
-
-function Read-MaskedPassword {
-    param([string]$Prompt = 'Enter USB Password')
-    $sec = Read-Host -Prompt $Prompt -AsSecureString
-    $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
-    try {
-        return [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
-    } finally {
-        [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-    }
-}
-
 function Save-SecurityConfig {
     param($ConfigObj)
     if (Test-Path -LiteralPath $ConfigPath) {
@@ -93,93 +68,28 @@ function Save-SecurityConfig {
     attrib +h +s "$ConfigPath" 2>$null
 }
 
-function Initialize-Password {
+function Save-PhoneUrl {
+    # Saves the phone (Termux) server address so the vault can ask for Approve / Deny.
+    $secDir = Join-Path $Root 'Secert'
+    if (-not (Test-Path -LiteralPath $secDir)) { New-Item -ItemType Directory -Path $secDir -Force | Out-Null }
+    $phoneFile = Join-Path $Root 'Secert\phone-url.txt'
     Write-Host ""
-    Write-Host "=========================================" -ForegroundColor Cyan
-    Write-Host "      SET UP USB SECURITY PASSWORD" -ForegroundColor Cyan
-    Write-Host "=========================================" -ForegroundColor Cyan
-    Write-Host "No USB password is set yet. Create one now to protect your flash drive." -ForegroundColor Yellow
-
-    while ($true) {
-        $p1 = Read-MaskedPassword -Prompt "New USB Password (min 8 chars)"
-        if ([string]::IsNullOrEmpty($p1) -or $p1.Length -lt 8) {
-            Write-Host "[!] Password must be at least 8 characters." -ForegroundColor Red
-            continue
-        }
-        $p2 = Read-MaskedPassword -Prompt "Confirm USB Password"
-        if ($p1 -ne $p2) {
-            Write-Host "[!] Passwords do not match. Try again." -ForegroundColor Red
-            continue
-        }
-        $saltBytes = New-Object byte[] 16
-        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-        try { $rng.GetBytes($saltBytes) } finally { $rng.Dispose() }
-        $salt = [Convert]::ToBase64String($saltBytes)
-        $hash = Get-SaltedHash -Password $p1 -SaltBase64 $salt
-
-        $cfg = [PSCustomObject]@{
-            version   = 2
-            salt      = $salt
-            hash      = $hash
-            locked    = $false
-            failCount = 0
-            updatedAt = (Get-Date).ToString('o')
-        }
-        Save-SecurityConfig -ConfigObj $cfg
-        Write-SecurityLog "USB security password created."
-        Write-Host "[OK] USB password saved with PBKDF2 (200k iterations)!" -ForegroundColor Green
-        return $true
+    Write-Host "Example: http://192.168.1.5:3000  (the Memora server running on your phone)" -ForegroundColor Cyan
+    Write-Host "Saved as plain text in Secert\phone-url.txt. No password is stored." -ForegroundColor Gray
+    $url = (Read-Host "Phone server URL").Trim().TrimEnd('/')
+    if (-not $url) {
+        Write-Host "[SKIP] Nothing saved." -ForegroundColor Yellow
+        return $false
     }
-}
-
-function Invoke-VerifyPassword {
-    if (-not (Test-Path -LiteralPath $ConfigPath)) {
-        return (Initialize-Password)
-    }
-    $cfg = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
-
-    # Lockout that survives restarts: stored in the config file.
-    if ($cfg.lockUntil -and ([DateTime]::Parse($cfg.lockUntil) -gt (Get-Date))) {
-        $mins = [math]::Ceiling(([DateTime]::Parse($cfg.lockUntil) - (Get-Date)).TotalMinutes)
-        Write-Host "[LOCKED] Too many wrong tries. Try again in $mins minute(s)." -ForegroundColor Red
+    if ($url -notmatch '^https?://[^\s/]+') {
+        Write-Host "[ERROR] That is not a valid URL. Example: http://192.168.1.5:3000" -ForegroundColor Red
         Start-Sleep -Seconds 3
         return $false
     }
-
-    $maxAttempts = 3
-    for ($i = 1; $i -le $maxAttempts; $i++) {
-        $pw = Read-MaskedPassword -Prompt "Enter USB Password ($i/$maxAttempts)"
-        $isLegacy = ($cfg.version -eq 1)
-        $candidate = if ($isLegacy) { Get-LegacySha256Hash -Password $pw -SaltBase64 $cfg.salt } else { Get-SaltedHash -Password $pw -SaltBase64 $cfg.salt }
-        if ($candidate -eq $cfg.hash) {
-            if ($isLegacy) {
-                $cfg.version = 2
-                $cfg.hash = Get-SaltedHash -Password $pw -SaltBase64 $cfg.salt
-            }
-            $cfg.PSObject.Properties.Remove('lockUntil')
-            $cfg | Add-Member -NotePropertyName failCount -NotePropertyValue 0 -Force
-            Save-SecurityConfig -ConfigObj $cfg
-            Write-SecurityLog "USB unlocked successfully."
-            return $true
-        }
-        Write-Host "[DENIED] Incorrect password!" -ForegroundColor Red
-        Write-SecurityLog "Failed password attempt ($i/$maxAttempts)."
-    }
-
-    # Each lockout is longer: 1, 2, 4, 8 ... minutes (max 60).
-    $fails = 0
-    if ($cfg.failCount) { $fails = [int]$cfg.failCount }
-    $fails++
-    $minutes = [math]::Min(60, [math]::Pow(2, $fails - 1))
-    $cfg | Add-Member -NotePropertyName failCount -NotePropertyValue $fails -Force
-    $cfg | Add-Member -NotePropertyName lockUntil -NotePropertyValue ((Get-Date).AddMinutes($minutes).ToString('o')) -Force
-    Save-SecurityConfig -ConfigObj $cfg
-
-    Write-SecurityLog "SECURITY LOCKOUT after $maxAttempts failed attempts ($minutes min)."
-    Send-TelegramSecurityAlert ("[USB SECURITY ALERT] $maxAttempts failed USB password attempts on PC: $env:COMPUTERNAME at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
-    Write-Host "[LOCKOUT] Locked for $minutes minute(s)." -ForegroundColor Red
-    Start-Sleep -Seconds 3
-    return $false
+    Set-Content -LiteralPath $phoneFile -Value $url -Encoding ASCII -NoNewline
+    Write-SecurityLog "Phone approval URL saved: $url"
+    Write-Host "[OK] Saved. Opening Memora now asks your phone first." -ForegroundColor Green
+    return $true
 }
 
 function Request-PhoneApproval {
@@ -189,9 +99,26 @@ function Request-PhoneApproval {
     $phoneUrl = ''
     if (Test-Path -LiteralPath $phoneFile) { $phoneUrl = (Get-Content -LiteralPath $phoneFile -Raw).Trim().TrimEnd('/') }
     if (-not $phoneUrl) {
-        Write-Host "[WARNING] No phone server saved (Secert\phone-url.txt). Phone approval skipped." -ForegroundColor Yellow
-        Write-SecurityLog "Phone approval skipped: no phone-url.txt."
-        return $true
+        Write-Host ""
+        Write-Host "=========================================" -ForegroundColor Yellow
+        Write-Host "   PHONE APPROVAL IS NOT SET UP YET" -ForegroundColor Yellow
+        Write-Host "=========================================" -ForegroundColor Yellow
+        Write-Host " This USB has no password and no phone server saved," -ForegroundColor Yellow
+        Write-Host " so right now nothing checks who is opening it." -ForegroundColor Yellow
+        Write-Host " Needed file: Secert\phone-url.txt" -ForegroundColor Yellow
+        Write-Host " Example:     http://192.168.1.5:3000" -ForegroundColor Yellow
+        Write-Host ""
+        $ans = Read-Host "Set up phone approval now? (Y/N)"
+        if ($ans -match '^[Yy]') {
+            if (Save-PhoneUrl) { $phoneUrl = (Get-Content -LiteralPath $phoneFile -Raw).Trim().TrimEnd('/') }
+        }
+        if (-not $phoneUrl) {
+            Write-SecurityLog "Opened WITHOUT phone approval: no phone-url.txt (setup still pending)."
+            Write-Host ""
+            Write-Host "[WARNING] Opening without approval this time. It will ask again next launch." -ForegroundColor Yellow
+            Start-Sleep -Seconds 3
+            return $true
+        }
     }
     $ip = ''
     try { $ip = (Invoke-RestMethod -Uri 'https://api.ipify.org' -TimeoutSec 4).ToString().Trim() } catch {}
@@ -226,7 +153,9 @@ function Request-PhoneApproval {
         Write-Host "[TIMEOUT] No answer from phone. Access denied." -ForegroundColor Red
     } catch {
         Write-SecurityLog "Phone approval failed ($($_.Exception.Message)); access denied."
-        Write-Host "[ERROR] Could not reach the phone server. Access denied." -ForegroundColor Red
+        Write-Host "[ERROR] Could not reach the phone server at $($phoneUrl), access denied." -ForegroundColor Red
+        Write-Host "Start the Memora server on your phone (Termux) and keep both on the same network." -ForegroundColor Yellow
+        Write-Host "If the address changed, edit Secert\phone-url.txt on this USB (plain text, no password)." -ForegroundColor Yellow
     }
     Start-Sleep -Seconds 3
     return $false
@@ -290,7 +219,7 @@ function Hide-AllItems {
     }
     Write-SecurityLog "Hide ALL: $($hiddenNow.Count) items hidden."
     Write-Host "[HIDDEN] $($hiddenNow.Count) items hidden. Only the vault launcher is visible now." -ForegroundColor Green
-    Write-Host "Run 3-USB-Security-Vault.bat and choose 8 to bring everything back." -ForegroundColor Yellow
+    Write-Host "Run 3-USB-Security-Vault.bat and choose 7 to bring everything back." -ForegroundColor Yellow
 }
 
 function Restore-AllItems {
@@ -393,15 +322,10 @@ function Show-SecurityLog {
 }
 
 if ($Mode -eq 'Verify') {
-    $ok = Invoke-VerifyPassword
-    if ($ok) { $ok = Request-PhoneApproval -Launcher $Launcher }
-    if ($ok) { exit 0 } else { exit 1 }
+    if (Request-PhoneApproval -Launcher $Launcher) { exit 0 } else { exit 1 }
 }
 
 # Interactive Security Vault Menu
-if (-not (Invoke-VerifyPassword)) {
-    exit 1
-}
 if (-not (Request-PhoneApproval -Launcher $Launcher)) {
     exit 1
 }
@@ -422,12 +346,12 @@ while ($true) {
     Write-Host "-----------------------------------------" -ForegroundColor DarkGray
     Write-Host " 1) Lock & Hide Private Folders (Secert, Receive, notes)"
     Write-Host " 2) Unlock & Show Private Folders"
-    Write-Host " 3) Change USB Password"
-    Write-Host " 4) Run USB Malware & Integrity Scan"
-    Write-Host " 5) View Security Audit Log"
-    Write-Host " 6) Check / Enable Windows BitLocker"
-    Write-Host " 7) HIDE ALL files on this USB (only the vault stays visible)"
-    Write-Host " 8) RESTORE ALL hidden files"
+    Write-Host " 3) Run USB Malware & Integrity Scan"
+    Write-Host " 4) View Security Audit Log"
+    Write-Host " 5) Check / Enable Windows BitLocker"
+    Write-Host " 6) HIDE ALL files on this USB (only the vault stays visible)"
+    Write-Host " 7) RESTORE ALL hidden files"
+    Write-Host " 8) Set phone approval URL (Secert\phone-url.txt)"
     Write-Host " 0) Exit"
     Write-Host "=========================================" -ForegroundColor Cyan
     $choice = Read-Host "Choose 1-8 or 0"
@@ -435,10 +359,9 @@ while ($true) {
     switch ($choice) {
         '1' { Set-VaultLock -Lock $true; Pause }
         '2' { Set-VaultLock -Lock $false; Pause }
-        '3' { Initialize-Password | Out-Null; Pause }
-        '4' { Invoke-SecurityScan; Pause }
-        '5' { Show-SecurityLog; Pause }
-        '6' {
+        '3' { Invoke-SecurityScan; Pause }
+        '4' { Show-SecurityLog; Pause }
+        '5' {
             $driveLetter = $Root.Substring(0, 2)
             Write-Host ""
             Write-Host "Checking BitLocker status for $driveLetter..." -ForegroundColor Cyan
@@ -448,12 +371,13 @@ while ($true) {
             Write-Host "  manage-bde -on $driveLetter -Password" -ForegroundColor White
             Pause
         }
-        '7' {
+        '6' {
             $sure = Read-Host "Hide EVERYTHING except the vault launcher? Type YES"
             if ($sure -eq 'YES') { Hide-AllItems }
             Pause
         }
-        '8' { Restore-AllItems; Pause }
+        '7' { Restore-AllItems; Pause }
+        '8' { Save-PhoneUrl | Out-Null; Pause }
         '0' { exit 0 }
     }
 }

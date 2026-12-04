@@ -19,7 +19,7 @@ if exist "%~dp0usb-security.ps1" (
 )
 if exist "%~dp0autorun.inf" (
     echo [SECURITY WARNING] Suspicious autorun.inf found on this drive!
-    echo Run 3-USB-Security-Vault.bat, option 4, to scan and clean it.
+    echo Run 3-USB-Security-Vault.bat, option 3, to scan and clean it.
     pause
 )
 

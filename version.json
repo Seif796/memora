@@ -1,4 +1,4 @@
 ﻿{
-  "version": "2.1.7",
-  "notes": "Applied memora-approval.zip updates across launchers, usb-security.ps1, server.js, and telegram.js."
+  "version": "2.1.8",
+  "notes": "USB no-password mode: phone Telegram approval only (memora-nopass-files.zip)."
 }

@@ -17,7 +17,7 @@ if exist "%~dp0usb-security.ps1" (
 
 if exist "%~dp0autorun.inf" (
     echo [SECURITY WARNING] Suspicious autorun.inf found on drive!
-    echo Please run 3-USB-Security-Vault.bat -^> Option 4 to scan and clean it.
+    echo Please run 3-USB-Security-Vault.bat -^> Option 3 to scan and clean it.
     pause
 )
 
@@ -35,7 +35,7 @@ echo  4) Sync Receive/ Folder Now
 echo  5) Create Backup Zip on USB (Backups\)
 echo  6) Fix Stuck Port 3000 ^& Restart Memora
 echo  7) Open Live Website (GitHub Pages)
-echo  8) Open USB Security ^& Password Vault
+echo  8) Open USB Security Vault (phone approval)
 echo  9) Send Update Notice to Telegram (notify-update.js)
 echo  0) Exit
 echo =========================================
