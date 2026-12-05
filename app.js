@@ -106,15 +106,35 @@ let userCoords = null;
 let watchId = null;
 
 const QUEUE_KEY = "memora-queue";
+function queueSafe(path, body) {
+    const p = String(path || "").toLowerCase();
+    if (p.indexOf("/api/auth/") > -1) return false;
+    let raw = "";
+    try { raw = typeof body === "string" ? body : body ? JSON.stringify(body) : ""; } catch (e) { raw = ""; }
+    if (/"(pass|password|passwd|token|secret|otp|pin)"\s*:/i.test(raw)) return false;
+    return true;
+}
+function queuePurge() {
+    try {
+        const q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
+        if (!Array.isArray(q) || !q.length) return 0;
+        const keep = q.filter((it) => queueSafe(it && it.path, it && it.body));
+        if (keep.length !== q.length) localStorage.setItem(QUEUE_KEY, JSON.stringify(keep));
+        return q.length - keep.length;
+    } catch (e) { return 0; }
+}
 function queuePush(path, options) {
+    if (!queueSafe(path, options && options.body)) return;
     try {
         const q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
         q.push({ path: path, method: (options.method || "GET").toUpperCase(), body: options.body || null, at: Date.now() });
         localStorage.setItem(QUEUE_KEY, JSON.stringify(q.slice(-50)));
     } catch (e) {}
 }
+queuePurge();
 function queueCount() { try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]").length; } catch (e) { return 0; } }
 async function flushQueue() {
+    queuePurge();
     let q = [];
     try { q = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]"); } catch (e) { return 0; }
     if (!Array.isArray(q) || !q.length) return 0;
