@@ -1,0 +1,8 @@
+{
+  "version": "2.2.2",
+  "date": "2026-12-05",
+  "changelog": "- Tasks and Control Panel open inside the hub, no second tab\n- New Web window: address bar, back, reload; a site that refuses to show inside a frame gets a clear message instead of a blank page\n- The Web window is sandboxed: it cannot read the hub's storage or call the hub's admin routes\n- Phone screens: the hub fits the viewport at any width down to 320, windows open full screen, no sideways scrolling\n- Fix: the Web bar no longer shows on the file list in the phone layout\n- New: when no Telegram bot token is saved the hub asks for one (paste field, Save), restarts the bot and says whether it answered; reopen it any time from Control Panel",
+  "files": {
+    "hub.js": "b339c814b9e4ee7125d2da01754460729ef98e74267df90ce3576ac59e4700a4"
+  }
+}
