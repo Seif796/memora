@@ -1116,6 +1116,8 @@ function mergeDb(local, remote) {
                         const justArrived = body.notified === true && !task.notified;
                         task.notified = body.notified;
                         if (justArrived) {
+                            const ru = (db.readDb().users || []).find((u) => u.id === task.userId);
+                            if (ru && ru.tgChatId && String(ru.tgChatId) !== String(process.env.TELEGRAM_CHAT_ID || "")) sendTelegramMessage("وصلت قريب من: " + task.title + (task.placeName ? "\nPlace: " + task.placeName : ""), String(ru.tgChatId)).catch(() => {});
                             const place = task.placeName ? `\nPlace: ${task.placeName}` : '';
                             sendTelegramMessage(`You are near a task place\nTask: ${task.title}${place}`).catch(() => {});
                         }
@@ -1162,6 +1164,10 @@ function checkDueReminders() {
             task.reminded = true;
             changed = true;
             const owner = data.users.find((u) => u.id === task.userId);
+            const aPlace = task.placeName ? "\nPlace: " + task.placeName : "";
+            if (owner && owner.tgChatId && String(owner.tgChatId) !== String(process.env.TELEGRAM_CHAT_ID || "")) {
+                sendTelegramMessage("تذكير: " + task.title + aPlace, String(owner.tgChatId)).catch(() => {});
+            }
             const place = task.placeName ? `\nPlace: ${task.placeName}` : '';
             sendTelegramMessage(
                 `Reminder\nUser: ${owner ? owner.username : 'unknown'}\nTask: ${task.title}${place}`
