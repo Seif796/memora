@@ -484,32 +484,39 @@ async function runTextCommand(rawText, chatId) {
         const t5 = a5.slice(-15).reverse().map((e) => String(e.ts || "").slice(5, 16).replace("T", " ") + "  " + e.kind + "  " + (e.detail || ""));
         await sendTelegramMessage(t5.join("\n").slice(0, 3800), chatId);
         } else if (cmd === "/addall") {
-        const usage = "الطريقة: /addall المهمة @ 21:30";
-        let title = arg, when = "", dueAt = null, dueTxt = "";
-        const at = arg.lastIndexOf("@");
-        if (at > -1) { title = arg.slice(0, at).trim(); when = arg.slice(at + 1).trim(); }
-        if (!title) return await sendTelegramMessage(usage, chatId);
-        if (when) {
-            const m = when.match(/^(\d{1,2})[:.](\d{2})$/);
-            const hh = m ? +m[1] : -1, mm = m ? +m[2] : -1;
-            if (!m || hh > 23 || mm > 59) return await sendTelegramMessage(usage, chatId);
-            const now = new Date(), d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
-            if (d <= now) d.setDate(d.getDate() + 1);
-            dueAt = d.toISOString();
-            dueTxt = " هتوصل " + String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0") + " يوم " + d.getDate() + "/" + (d.getMonth() + 1);
-        }
-        const us = (store.users || []).filter((u) => u && u.id);
-        if (!us.length) return await sendTelegramMessage("مفيش حسابات لسه.", chatId);
-        if (!store.tasks) store.tasks = [];
-        const t0 = Date.now();
-        let added = 0, skipped = 0, n = 0;
-        for (const u of us) {
-            if (store.tasks.some((t) => t && t.userId === u.id && String(t.title || "").trim() === title && !t.done)) { skipped++; continue; }
-            store.tasks.unshift({ id: t0 + n, userId: u.id, title: title, note: "", placeName: "", lat: null, lng: null, radius: 200, dueAt: dueAt, reminded: false, done: false, notified: false, createdAt: new Date().toISOString(), fromAdmin: true });
-            added++; n++;
-        }
-        if (added) db.writeDb(store);
-        await sendTelegramMessage("اتبعتت لـ " + added + " حساب، واتخطى " + skipped + " عندهم نفس المهمة." + dueTxt, chatId);
+    if (typeof isOwnerChat === "function" ? !isOwnerChat(chatId) : String(cachedChatId) !== String(chatId)) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
+    const U = "الطريقة: /addall المهمة @ 21:30";
+    let t = arg, w2 = "", due = null, dt = "";
+    const ai = arg.lastIndexOf("@");
+    if (ai > -1) { t = arg.slice(0, ai).trim(); w2 = arg.slice(ai + 1).trim(); }
+    if (!t) return await sendTelegramMessage(U, chatId);
+    if (w2) {
+        const m = w2.match(/^(\d{1,2})[:.](\d{2})$/), hh = m ? +m[1] : -1, mm = m ? +m[2] : -1;
+        if (!m || hh > 23 || mm > 59) return await sendTelegramMessage(U, chatId);
+        const w = new Date(), d = new Date(w.getFullYear(), w.getMonth(), w.getDate(), hh, mm, 0, 0);
+        if (d <= w) d.setDate(d.getDate() + 1);
+        due = d.toISOString();
+        dt = "، والتذكير " + String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0") + " يوم " + d.getDate() + "/" + (d.getMonth() + 1);
+    }
+    const us = (store.users || []).filter((u) => u && u.id);
+    if (!us.length) return await sendTelegramMessage("مفيش حسابات لسه.", chatId);
+    if (!store.tasks) store.tasks = [];
+    const to = us.filter((u) => !store.tasks.some((x) => x && x.userId === u.id && String(x.title || "").trim() === t && !x.done));
+    if (!to.length) return await sendTelegramMessage("كلهم عندهم المهمة دي مفتوحة.", chatId);
+    global.__memoraAll = { chatId: chatId, title: t, dueAt: due, dueTxt: dt, ids: to.map((u) => u.id), at: Date.now() };
+    await sendTelegramMessage("هتتبعت لـ " + to.length + " من " + us.length + " حساب" + dt + ". اكتب /yes خلال 10 دقايق.", chatId);
+    } else if (cmd === "/yes") {
+    const p = global.__memoraAll;
+    global.__memoraAll = null;
+    if (!p || p.chatId !== chatId || Date.now() - p.at > 6e5) return await sendTelegramMessage("مفيش حاجة مستنية تأكيد.", chatId);
+    if (!Array.isArray(store.tasks)) store.tasks = [];
+    let n = 0;
+    for (const id of p.ids) {
+        store.tasks.unshift({ id: Date.now() + n, userId: id, title: p.title, note: "", placeName: "", lat: null, lng: null, radius: 200, dueAt: p.dueAt, reminded: false, done: false, notified: false, createdAt: new Date().toISOString(), fromAdmin: true });
+        n++;
+    }
+    if (n) db.writeDb(store);
+    await sendTelegramMessage("اتبعتت لـ " + n + " حساب" + p.dueTxt, chatId);
         } else if (cmd === '/stats') {
         const doneCount = store.tasks.filter((t) => t.done).length;
         await sendTelegramMessage(
