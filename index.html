@@ -8,9 +8,15 @@
     <link rel="icon" type="image/png" href="favicon.png">
     <link rel="apple-touch-icon" href="favicon.png">
     <link rel="manifest" href="manifest.json">
-    <link rel="stylesheet" href="index.css?v=8">
+    <link rel="stylesheet" href="index.css?v=9">
 </head>
 <body>
+    <div id="web-closed-screen" class="web-closed hidden">
+        <h2>Memora is closed</h2>
+        <p>It was turned off from Telegram. Send <strong>/openweb</strong> to the Memora bot and this page opens again on its own.</p>
+        <button type="button" id="web-closed-retry" class="btn-secondary">Check again</button>
+    </div>
+
     <main class="app">
         <div id="update-banner" class="update-banner card-surface hidden">
             <div class="update-text">
@@ -274,6 +280,15 @@
                     </div>
                 </div>
 
+                <div class="usb-log-box">
+                    <div class="admin-header">
+                        <h3>Flash Drive Access Log</h3>
+                        <button type="button" id="usb-log-refresh" class="btn-secondary">Refresh</button>
+                    </div>
+                    <div id="usb-log-summary" class="admin-stats">No access attempts recorded yet.</div>
+                    <div id="usb-log-list" class="usb-log-list"></div>
+                </div>
+
                 <div class="tool-actions">
                     <button type="button" id="tool-sync-now" class="btn-secondary">Sync DB to Backup</button>
                     <button type="button" id="tool-export-db" class="btn-secondary">Export DB Backup</button>
@@ -288,6 +303,6 @@
         </div>
     </main>
 
-    <script src="app.js?v=9"></script>
+    <script src="app.js?v=10"></script>
 </body>
 </html>

@@ -42,6 +42,11 @@ const adminPanel = document.getElementById('admin-panel');
 const adminStats = document.getElementById('admin-stats');
 const adminUsers = document.getElementById('admin-users');
 const systemVersionBadge = document.getElementById('system-version-badge');
+const usbLogList = document.getElementById('usb-log-list');
+const usbLogSummary = document.getElementById('usb-log-summary');
+const usbLogRefresh = document.getElementById('usb-log-refresh');
+const webClosedScreen = document.getElementById('web-closed-screen');
+const webClosedRetry = document.getElementById('web-closed-retry');
 
 const updateBanner = document.getElementById('update-banner');
 const updateTitle = document.getElementById('update-title');
@@ -455,6 +460,116 @@ applyUpdateBtn.addEventListener('click', async () => {
     }
 });
 
+async function loadUsbAccessLog() {
+    if (!usbLogList || !usbLogSummary) return;
+    usbLogList.textContent = '';
+    try {
+        const data = await api('/api/usb/access?limit=50');
+        const stats = data.stats || {};
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        if (!entries.length) {
+            usbLogSummary.textContent = 'No access attempts recorded yet.';
+            const empty = document.createElement('p');
+            empty.className = 'usb-log-empty';
+            empty.textContent = 'Every time someone opens the flash drive, the request lands here: who asked, when, and whether you approved it.';
+            usbLogList.append(empty);
+            return;
+        }
+        usbLogSummary.textContent = `${data.total || entries.length} attempt(s) · ${stats.approved || 0} approved · ${stats.denied || 0} denied · ${stats.timeout || 0} timed out · ${stats.devices || 0} device(s)`;
+        entries.forEach((entry) => {
+            const row = document.createElement('div');
+            row.className = 'usb-log-row';
+
+            const left = document.createElement('div');
+            const who = document.createElement('div');
+            who.className = 'who';
+            who.textContent = `${entry.device || 'Unknown PC'} · ${entry.user || 'Unknown user'}`;
+            const meta = document.createElement('div');
+            meta.className = 'meta';
+            const bits = [formatUsbTime(entry.ts)];
+            if (entry.ip) bits.push(entry.ip);
+            if (entry.launcher) bits.push(entry.launcher);
+            if (entry.method) bits.push(entry.method);
+            meta.textContent = bits.join(' · ');
+            left.append(who, meta);
+
+            if (entry.newDevice || entry.night) {
+                const flags = document.createElement('div');
+                flags.className = 'usb-log-flags';
+                if (entry.newDevice) {
+                    const f = document.createElement('span');
+                    f.className = 'usb-flag';
+                    f.textContent = 'New device';
+                    flags.append(f);
+                }
+                if (entry.night) {
+                    const f = document.createElement('span');
+                    f.className = 'usb-flag';
+                    f.textContent = 'Late night';
+                    flags.append(f);
+                }
+                left.append(flags);
+            }
+
+            const decision = String(entry.decision || 'unknown');
+            const badge = document.createElement('span');
+            badge.className = `usb-badge ${decision}`;
+            badge.textContent = USB_DECISION_LABEL[decision] || decision;
+
+            row.append(left, badge);
+            usbLogList.append(row);
+        });
+    } catch (err) {
+        usbLogSummary.textContent = 'Could not load the flash drive log.';
+        const p = document.createElement('p');
+        p.className = 'usb-log-empty';
+        p.textContent = err.message;
+        usbLogList.append(p);
+    }
+}
+
+const USB_DECISION_LABEL = {
+    approved: 'Approved',
+    denied: 'Denied',
+    timeout: 'Timed out',
+    pending: 'Waiting',
+    error: 'Error',
+    'no-setup': 'No approval set',
+    'auto-lock': 'Auto-locked',
+    unknown: 'Unknown'
+};
+
+function formatUsbTime(value) {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value || '');
+    return d.toLocaleString(undefined, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+let webClosedTimer = null;
+
+async function checkWebState() {
+    if (!webClosedScreen) return;
+    let answer = null;
+    for (const base of getServerList()) {
+        try {
+            const res = await fetch(`${base}/api/web/state`, { cache: 'no-store' });
+            if (!res.ok) continue;
+            const data = await res.json();
+            answer = Boolean(data.closed);
+            if (answer) break;
+        } catch {
+            // Try the next server in the list.
+        }
+    }
+    if (answer === null) return; // offline or static copy: nothing to check
+    if (answer) {
+        webClosedScreen.classList.remove('hidden');
+        if (!webClosedTimer) webClosedTimer = setInterval(checkWebState, 20000);
+    } else if (!webClosedScreen.classList.contains('hidden')) {
+        window.location.reload();
+    }
+}
+
 async function loadAdminOverview() {
     try {
         const data = await api('/api/admin/overview');
@@ -510,6 +625,7 @@ async function loadAdminOverview() {
             row.append(btns);
             adminUsers.append(row);
         });
+        loadUsbAccessLog();
     } catch (err) {
         showBanner(err.message);
     }
@@ -1216,6 +1332,10 @@ setInterval(() => {
 
 async function init() {
     checkForUpdates();
+    checkWebState();
+    setInterval(checkWebState, 60000);
+    if (webClosedRetry) webClosedRetry.addEventListener('click', () => checkWebState());
+    if (usbLogRefresh) usbLogRefresh.addEventListener('click', () => loadUsbAccessLog());
 
     if (!authToken) {
         showAuthView();

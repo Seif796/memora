@@ -783,3 +783,113 @@ body.light .card {
         flex-wrap: wrap;
     }
 }
+
+/* ---- Flash drive access log (admin panel) ---- */
+.usb-log-box {
+    background: #14171d;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.usb-log-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 340px;
+    overflow-y: auto;
+}
+
+.usb-log-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.usb-log-row .who {
+    font-weight: 600;
+    font-size: 0.92rem;
+}
+
+.usb-log-row .meta {
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-top: 2px;
+}
+
+.usb-log-flags {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+    flex-wrap: wrap;
+}
+
+.usb-flag {
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(251, 191, 36, 0.15);
+    color: var(--warning);
+    text-transform: uppercase;
+}
+
+.usb-badge {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 999px;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.usb-badge.approved { background: rgba(74, 222, 128, 0.15); color: var(--success); }
+.usb-badge.denied { background: rgba(248, 113, 113, 0.15); color: var(--danger); }
+.usb-badge.timeout,
+.usb-badge.pending { background: rgba(251, 191, 36, 0.15); color: var(--warning); }
+.usb-badge.auto-lock { background: rgba(79, 195, 247, 0.15); color: var(--accent); }
+.usb-badge.error,
+.usb-badge.no-setup,
+.usb-badge.unknown { background: rgba(154, 165, 184, 0.15); color: var(--muted); }
+
+.usb-log-empty {
+    font-size: 0.85rem;
+    color: var(--muted);
+    padding: 4px 2px;
+}
+
+/* ---- Site closed screen (/webclose) ---- */
+.web-closed {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 28px;
+    text-align: center;
+    background: var(--bg);
+    color: var(--text);
+}
+
+.web-closed p {
+    max-width: 420px;
+    color: var(--muted);
+    line-height: 1.7;
+}
+
+.web-closed strong {
+    color: var(--accent);
+}
