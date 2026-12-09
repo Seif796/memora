@@ -413,9 +413,11 @@ async function fetchGithubApk() {
         for (const asset of (release.assets || [])) {
             const name = String(asset.name || '');
             if (!/\.apk$/i.test(name)) continue;
-            const found = /(\d+(?:\.\d+){0,2})/.exec(name)
-                || /(\d+(?:\.\d+){0,2})/.exec(tag)
-                || /(\d+(?:\.\d+){0,2})/.exec(String(release.name || ''));
+            // Only a real x.y.z counts: the Actions workflow publishes "Memora-<run>.apk"
+            // under a "v<run>" tag, and those are not versions.
+            const found = /(\d+\.\d+\.\d+)/.exec(name)
+                || /(\d+\.\d+\.\d+)/.exec(tag)
+                || /(\d+\.\d+\.\d+)/.exec(String(release.name || ''));
             if (!found) continue;
             const version = normalizeVersion(found[1]);
             if (!version) continue;

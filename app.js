@@ -921,9 +921,12 @@ async function githubLatestApk() {
         for (const asset of (release.assets || [])) {
             const name = String(asset.name || '');
             if (!/\.apk$/i.test(name)) continue;
-            const found = /(\d+(?:\.\d+){0,2})/.exec(name)
-                || /(\d+(?:\.\d+){0,2})/.exec(tag)
-                || /(\d+(?:\.\d+){0,2})/.exec(String(release.name || ''));
+            // Only a real x.y.z counts. The repo's Actions workflow publishes builds as
+            // "Memora-<run number>.apk" with a "v<run number>" tag, and those must never be
+            // mistaken for a version, or they would outrank every real release.
+            const found = /(\d+\.\d+\.\d+)/.exec(name)
+                || /(\d+\.\d+\.\d+)/.exec(tag)
+                || /(\d+\.\d+\.\d+)/.exec(String(release.name || ''));
             const version = found ? normalizeVersion(found[1]) : '';
             if (!version) continue;
             if (!best || versionIsNewer(version, best.version)) {
