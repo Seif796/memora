@@ -228,6 +228,11 @@ function isOwnerUser(user) {
     return !!user && isOwnerEmail(user.email);
 }
 
+// ---- Invite codes -----------------------------------------------------------
+// Shared with the Telegram panel; see invites.js.
+const invites = require('./invites');
+const { readInvites, writeInvites, findInvite, inviteUsable, normalizeInviteCode, createInvite, revokeInvite } = invites;
+
 function getAuthUser(req) {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
@@ -1074,6 +1079,10 @@ function mergeDb(local, remote) {
         let latestVersion = local.version;
         let notes = local.notes || '';
         let source = 'server';
+        // Fingerprint of the Windows build for this version, so the desktop updater can
+        // check the file it downloads before it replaces itself.
+        let desktopSha256 = local.desktopSha256 || '';
+        let desktopVersion = local.desktopVersion || '';
 
         // GitHub is still checked when it answers, but the APK on this phone wins when it is newer.
         try {
@@ -1084,6 +1093,8 @@ function mergeDb(local, remote) {
                     latestVersion = remote.version;
                     notes = remote.notes || notes;
                     source = 'github';
+                    if (remote.desktopSha256) desktopSha256 = remote.desktopSha256;
+                    if (remote.desktopVersion) desktopVersion = remote.desktopVersion;
                 }
             }
         } catch {}
@@ -1111,6 +1122,8 @@ function mergeDb(local, remote) {
             appFileName: release ? release.file : null,
             appSize: release ? release.size : 0,
             sha256: release ? release.sha256 : '',
+            desktopVersion,
+            desktopSha256,
             appUrl: release ? '/api/app/download/' + encodeURIComponent(release.file) : null
         });
     }
@@ -1134,17 +1147,62 @@ function mergeDb(local, remote) {
     }
 
 
+    // ---- Invite codes (owner only) -----------------------------------------
+    if (pathname === '/api/invites' && req.method === 'GET') {
+        const user = getAuthUser(req);
+        if (!isOwnerUser(user)) return sendJson(res, 403, { error: 'Admin access required' });
+        return sendJson(res, 200, { invites: readInvites() });
+    }
+
+    if (pathname === '/api/invites' && req.method === 'POST') {
+        const user = getAuthUser(req);
+        if (!isOwnerUser(user)) return sendJson(res, 403, { error: 'Admin access required' });
+        try {
+            const body = await readBody(req);
+            const entry = createInvite({ note: body.note, createdBy: user.email });
+            if (!entry) return sendJson(res, 500, { error: 'Could not save the invite' });
+            logEvent('invite-created', user.id, entry.code);
+            return sendJson(res, 201, { invite: entry });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
+    if (pathname === '/api/invites/revoke' && req.method === 'POST') {
+        const user = getAuthUser(req);
+        if (!isOwnerUser(user)) return sendJson(res, 403, { error: 'Admin access required' });
+        try {
+            const body = await readBody(req);
+            const result = revokeInvite(body.code);
+            if (!result.ok && result.reason === 'missing') return sendJson(res, 404, { error: 'No such invite' });
+            if (!result.ok && result.reason === 'used') return sendJson(res, 409, { error: 'This invite was already used' });
+            if (!result.ok) return sendJson(res, 500, { error: 'Could not save the invite' });
+            logEvent('invite-revoked', user.id, result.invite.code);
+            return sendJson(res, 200, { invite: result.invite });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
     // Sign Up (controlled by ALLOW_SIGNUP in Secert/.env)
     if (req.method === 'POST' && pathname === '/api/auth/signup') {
-        if (process.env.ALLOW_SIGNUP !== 'true') {
-            return sendJson(res, 403, { error: 'Public sign up is disabled by Admin' });
-        }
         try {
             const body = await readBody(req);
             const username = String(body.username || '').trim();
             const email = String(body.email || '').trim().toLowerCase();
             const phone = normalizePhone(body.phone || '');
             const password = String(body.password || '');
+            const inviteCode = normalizeInviteCode(body.invite);
+
+            // A valid invite opens the door even when public sign up is closed.
+            const invites = readInvites();
+            const invite = inviteCode ? findInvite(invites, inviteCode) : null;
+            if (inviteCode && !inviteUsable(invite)) {
+                return sendJson(res, 403, { error: invite && invite.usedBy ? 'This invite code was already used' : 'This invite code is not valid' });
+            }
+            if (process.env.ALLOW_SIGNUP !== 'true' && !inviteUsable(invite)) {
+                return sendJson(res, 403, { error: 'Public sign up is disabled by Admin' });
+            }
 
             if (!username || !email || password.length < 10) {
                 return sendJson(res, 400, { error: 'Valid username, email, and password (min 10 chars) required' });
@@ -1169,6 +1227,11 @@ function mergeDb(local, remote) {
             };
             data.users.push(newUser);
             logEvent('signup', newUser.id, newUser.email);
+            if (inviteUsable(invite)) {
+                invite.usedBy = newUser.email;
+                invite.usedAt = new Date().toISOString();
+                writeInvites(invites);
+            }
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
             bindAddressToUser(data, newUser, clientIp);

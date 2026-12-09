@@ -79,6 +79,8 @@
                 <button type="button" class="auth-tab" data-mode="signup">حساب جديد</button>
             </div>
 
+            <button type="button" id="auth-invite-btn" class="btn-secondary invite-entry-btn">عندي إنفيت</button>
+
             <form id="auth-form" class="auth-form">
                 <input
                     id="auth-identifier"
@@ -106,6 +108,16 @@
                     type="tel"
                     placeholder="رقم الموبايل (اختياري)"
                     autocomplete="tel"
+                    class="hidden"
+                >
+                <input
+                    id="auth-invite"
+                    type="text"
+                    placeholder="كود الإنفيت (MRA-XXXX-XXXX)"
+                    autocomplete="off"
+                    autocapitalize="characters"
+                    spellcheck="false"
+                    dir="ltr"
                     class="hidden"
                 >
                 <input

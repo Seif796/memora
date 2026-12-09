@@ -345,6 +345,25 @@ async function handleBotCommands() {
                         } catch (err) {
                             if (chatId) await sendTelegramMessage(`مش قادر أعمل الإصدار: ${err.message}`, chatId);
                         }
+                    } else if (action === 'invite' && value) {
+                        const [verb, code] = value.split(':');
+                        const invites = require('./invites');
+                        if (verb !== 'revoke' || !code) {
+                            await tgRequest('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
+                            continue;
+                        }
+                        const result = invites.revokeInvite(code);
+                        const text = result.ok
+                            ? `اتلغى ${code}.`
+                            : (result.reason === 'used' ? 'الكود ده اتستخدم خلاص.' : 'مش لاقي الكود ده.');
+                        await tgRequest('answerCallbackQuery', { callback_query_id: cb.id, text: result.ok ? 'اتلغى' : 'مش عارف' }).catch(() => {});
+                        if (cb.message && cb.message.chat) {
+                            await tgRequest('editMessageText', {
+                                chat_id: cb.message.chat.id,
+                                message_id: cb.message.message_id,
+                                text
+                            }).catch(() => {});
+                        }
                     } else if (action === 'menu' && value) {
                         await tgRequest('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
                         const chatId = cb.message && cb.message.chat ? String(cb.message.chat.id) : '';
@@ -678,8 +697,12 @@ async function runTextCommand(rawText, chatId) {
                             { text: 'اللوجو', callback_data: 'menu:logo' }
                         ],
                         [
-                            { text: 'المستخدمين', callback_data: 'menu:people' },
-                            { text: 'اعمل إصدار', callback_data: 'menu:release' }
+                            { text: 'إنفيت جديد', callback_data: 'menu:invite' },
+                            { text: 'المستخدمين', callback_data: 'menu:people' }
+                        ],
+                        [
+                            { text: 'اعمل إصدار', callback_data: 'menu:release' },
+                            { text: 'الإنفيتات', callback_data: 'menu:invites' }
                         ],
                         [
                             { text: 'Stats', callback_data: 'menu:stats' },
@@ -1062,6 +1085,36 @@ async function runTextCommand(rawText, chatId) {
         return await sendTelegramMessage(caption, chatId, has ? {
             reply_markup: { inline_keyboard: [[{ text: 'رجّع الأصلي', callback_data: 'brand:reset' }]] }
         } : undefined);
+    } else if (cmd === '/invite') {
+        try {
+            const invites = require('./invites');
+            const entry = invites.createInvite({ createdBy: String(chatId), note: '' });
+            if (!entry) return await sendTelegramMessage('مش قادر أحفظ الإنفيت، بص على Secert.', chatId);
+            return await sendTelegramMessage(
+                `كود إنفيت جديد:\n${entry.code}\n\nيدخل بيه واحد بس، وبعدها يبقى ميت.`,
+                chatId,
+                { reply_markup: { inline_keyboard: [[{ text: 'إلغيه', callback_data: `invite:revoke:${entry.code}` }]] } }
+            );
+        } catch (err) {
+            return await sendTelegramMessage(`الإنفيت مش شغال: ${err.message}`, chatId);
+        }
+    } else if (cmd === '/invites') {
+        try {
+            const invites = require('./invites');
+            const list = invites.readInvites();
+            const live = list.filter((i) => invites.inviteUsable(i));
+            const used = list.filter((i) => i.usedBy);
+            const lines = [`إنفيتات شغالة: ${live.length}`];
+            live.slice(-10).forEach((i) => lines.push(`• ${i.code}`));
+            if (used.length) {
+                lines.push('', `اتستخدموا: ${used.length}`);
+                used.slice(-5).forEach((i) => lines.push(`• ${i.code} → ${i.usedBy}`));
+            }
+            if (!list.length) lines.push('مفيش ولا إنفيت لسه. اكتب /invite.');
+            return await sendTelegramMessage(lines.join('\n'), chatId);
+        } catch (err) {
+            return await sendTelegramMessage(`مش قادر أقرا الإنفيتات: ${err.message}`, chatId);
+        }
     } else if (cmd === '/settings' || cmd === '/panel') {
         if (!ownChat) return await sendTelegramMessage('الأمر ده للمالك بس.', chatId);
         const env = readEnvFile();
@@ -1076,6 +1129,7 @@ async function runTextCommand(rawText, chatId) {
                     inline_keyboard: [
                         [{ text: signup ? 'اقفل الحسابات الجديدة' : 'اسمح بحسابات جديدة', callback_data: signup ? 'set:signup:off' : 'set:signup:on' }],
                         [{ text: otp ? 'اقفل كود التحقق' : 'اطلب كود تحقق', callback_data: otp ? 'set:otp:off' : 'set:otp:on' }],
+                        [{ text: 'إنفيت جديد', callback_data: 'menu:invite' }, { text: 'الإنفيتات', callback_data: 'menu:invites' }],
                         [{ text: 'اللوجو', callback_data: 'menu:logo' }, { text: 'المستخدمين', callback_data: 'menu:people' }],
                         [{ text: 'حدّث السيرفر', callback_data: 'menu:update' }, { text: 'اعمل إصدار', callback_data: 'menu:release' }]
                     ]
@@ -1150,7 +1204,14 @@ function syncBotCommandsMenu() {
             { command: 'block', description: 'حظر عنوان IP (مثال: /block 1.2.3.4 30)' },
             { command: 'unblock', description: 'فك الحظر برقم أو الكل (مثال: /unblock 1)' },
             { command: 'apk', description: 'ارفع أحدث نسخة من جيتهاب للسيرفر' },
-            { command: 'restart', description: 'إعادة تشغيل السيرفر' }
+            { command: 'restart', description: 'إعادة تشغيل السيرفر' },
+            { command: 'invite', description: 'كود إنفيت جديد لدخول واحد' },
+            { command: 'invites', description: 'عرض الإنفيتات الشغالة' },
+            { command: 'settings', description: 'لوحة التحكم: حسابات، لوجو، إصدار' },
+            { command: 'logo', description: 'عرض أو تغيير اللوجو (ابعت صورة)' },
+            { command: 'people', description: 'قائمة الحسابات' },
+            { command: 'deluser', description: 'مسح حساب (بعد تأكيد)' },
+            { command: 'release', description: 'عمل إصدار على جيتهاب (بعد تأكيد)' }
         ]
     }).catch(() => {});
 }

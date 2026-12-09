@@ -1777,3 +1777,9 @@ body.light .update-btn.has-update {
 .guest-name-form .btn-secondary {
     width: 100%;
 }
+
+.invite-entry-btn {
+    width: 100%;
+    margin: 0.6rem 0 0.9rem;
+    font-size: 0.9rem;
+}

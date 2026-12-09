@@ -155,6 +155,8 @@ const authIdentifier = document.getElementById('auth-identifier');
 const authUsername = document.getElementById('auth-username');
 const authEmail = document.getElementById('auth-email');
 const authPhone = document.getElementById('auth-phone');
+const authInvite = document.getElementById('auth-invite');
+const authInviteBtn = document.getElementById('auth-invite-btn');
 const authPassword = document.getElementById('auth-password');
 const authError = document.getElementById('auth-error');
 const authSubmitBtn = document.getElementById('auth-submit-btn');
@@ -755,6 +757,8 @@ authTabs.forEach((tab) => {
         authEmail.required = isSignup;
 
         authPhone.classList.toggle('hidden', !isSignup);
+
+        if (authInvite) authInvite.classList.toggle('hidden', !isSignup);
 
         authPassword.autocomplete = isSignup ? 'new-password' : 'current-password';
         authBtnLabel.textContent = isSignup ? 'حساب جديد' : 'دخول';
@@ -1935,6 +1939,18 @@ if (adminToggleBtn) adminToggleBtn.addEventListener('click', () => {
 const serverCheckBtn = document.getElementById('server-check-btn');
 if (serverCheckBtn) serverCheckBtn.addEventListener('click', runServerCheck);
 
+// "عندي إنفيت": the same sign-up form, with the invite code field open and focused.
+if (authInviteBtn) {
+    authInviteBtn.addEventListener('click', () => {
+        const signupTab = Array.from(authTabs).find((t) => t.dataset.mode === 'signup');
+        if (signupTab && authMode !== 'signup') signupTab.click();
+        if (authInvite) {
+            authInvite.classList.remove('hidden');
+            setTimeout(() => authInvite.focus(), 60);
+        }
+    });
+}
+
 authForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     authError.classList.add('hidden');
@@ -1948,7 +1964,8 @@ authForm.addEventListener('submit', async (e) => {
                 username: authUsername.value.trim(),
                 email: authEmail.value.trim(),
                 phone: authPhone.value.trim(),
-                password: authPassword.value
+                password: authPassword.value,
+                invite: authInvite ? authInvite.value.trim().toUpperCase() : ''
             }
             : {
                 identifier: authIdentifier.value.trim(),
