@@ -812,11 +812,19 @@ function versionIsNewer(remote, local) {
 // centred dialog, checks the phone's server, and when there is a newer APK it downloads it
 // with a real progress bar and hands it to Android's installer.
 const UPDATE_RECHECK_MS = 15000; // the server lives on this phone, so a poll is almost free
+// GitHub is the primary source: the app asks it directly, so an update lands even with the
+// phone's server switched off. Unauthenticated GitHub allows 60 requests an hour per address,
+// so the release list is only re-read every five minutes (or when he taps the pill).
+const GITHUB_REPO = 'Seif796/memora';
+const GITHUB_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=30`;
+const GITHUB_RECHECK_MS = 5 * 60 * 1000;
 let latestApk = null;
 let updateCheckBusy = false;
 let updateAction = 'none';        // install | permission | server | none
 let installEventsWired = false;
-let lastUpdateState = { appBehind: false, serverBehind: false, latestVersion: '', notes: '' };
+let lastUpdateState = { appBehind: false, serverBehind: false, latestVersion: '', notes: '', source: '' };
+let lastGithubApk = null;
+let githubCheckedAt = 0;
 
 function setUpdateDot(on) {
     if (!updateDot) return;
@@ -873,41 +881,134 @@ function showUpdateBanner(state) {
     updateBanner.classList.remove('hidden');
 }
 
-async function fetchJson(path) {
+async function fetchWithTimeout(url, options, ms) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms || 8000);
+    try {
+        return await fetch(url, Object.assign({}, options, { signal: controller.signal }));
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function fetchJson(path, ms) {
     const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
-    const res = await fetch(`${API_BASE}${path}`, { headers });
-    if (!res.ok) return null;
+    const res = await fetchWithTimeout(`${API_BASE}${path}`, { headers }, ms || 8000);
+    if (!res || !res.ok) return null;
     return res.json();
 }
 
-// Ask the phone's server what it is holding. Quiet by default: it only lights the dot.
+function normalizeVersion(value) {
+    const raw = String(value || '').replace(/^v/i, '').trim();
+    if (!/^\d+(\.\d+){0,2}$/.test(raw)) return '';
+    const parts = raw.split('.');
+    while (parts.length < 3) parts.push('0');
+    return parts.slice(0, 3).join('.');
+}
+
+// Newest APK asset across the repo's releases. Nothing about this touches his server.
+async function githubLatestApk() {
+    const res = await fetchWithTimeout(GITHUB_API, {
+        headers: { Accept: 'application/vnd.github+json' }
+    }, 9000);
+    if (!res || !res.ok) return null;
+    const list = await res.json();
+    if (!Array.isArray(list)) return null;
+    let best = null;
+    for (const release of list) {
+        if (!release || release.draft) continue;
+        const tag = String(release.tag_name || '');
+        for (const asset of (release.assets || [])) {
+            const name = String(asset.name || '');
+            if (!/\.apk$/i.test(name)) continue;
+            const found = /(\d+(?:\.\d+){0,2})/.exec(name)
+                || /(\d+(?:\.\d+){0,2})/.exec(tag)
+                || /(\d+(?:\.\d+){0,2})/.exec(String(release.name || ''));
+            const version = found ? normalizeVersion(found[1]) : '';
+            if (!version) continue;
+            if (!best || versionIsNewer(version, best.version)) {
+                const digest = String(asset.digest || '');
+                best = {
+                    version,
+                    url: asset.browser_download_url,
+                    fileName: name,
+                    size: asset.size || 0,
+                    sha256: digest.startsWith('sha256:') ? digest.slice(7) : '',
+                    notes: String(release.body || release.name || '').slice(0, 600),
+                    source: 'github'
+                };
+            }
+        }
+    }
+    return best;
+}
+
+// Look for an update. GitHub first, because that works with the phone's server off; the
+// server is only a fallback for an APK it happens to be holding. Quiet by default: it just
+// lights the dot on the pill.
 async function checkForUpdates(options) {
     if (updateCheckBusy) return lastUpdateState;
     updateCheckBusy = true;
+    const force = Boolean(options && options.force);
     try {
-        const appInfo = (await fetchJson('/api/app/latest')) || {};
-        const appLatest = appInfo.ok ? String(appInfo.latestVersion || '') : '';
-        const appBehind = Boolean(APP_VERSION) && Boolean(appLatest) && versionIsNewer(appLatest, APP_VERSION);
-        latestApk = appBehind
-            ? {
-                url: appInfo.url || '',
-                fileName: appInfo.fileName || 'Memora.apk',
-                version: appLatest,
-                size: appInfo.size || 0,
-                sha256: appInfo.sha256 || ''
+        let github = lastGithubApk;
+        if (force || !githubCheckedAt || (Date.now() - githubCheckedAt > GITHUB_RECHECK_MS)) {
+            try {
+                const fresh = await githubLatestApk();
+                if (fresh) github = fresh;
+            } catch (err) {
+                // Offline, or GitHub is unreachable: keep whatever we knew before.
             }
-            : null;
+            lastGithubApk = github;
+            githubCheckedAt = Date.now();
+        }
 
-        const info = (await fetchJson('/api/update/check')) || {};
-        const serverBehind = Boolean(info.hasUpdate) && info.source !== 'apk';
+        const candidates = [];
+        if (github && APP_VERSION && versionIsNewer(github.version, APP_VERSION)) {
+            candidates.push(github);
+        }
+
+        // Fallback: an APK sitting on the phone's own server.
+        let server = null;
+        try {
+            const appInfo = (await fetchJson('/api/app/latest', 4000)) || {};
+            if (appInfo && appInfo.ok && appInfo.latestVersion) {
+                server = {
+                    version: normalizeVersion(appInfo.latestVersion),
+                    url: appInfo.url || '',
+                    fileName: appInfo.fileName || 'Memora.apk',
+                    size: appInfo.size || 0,
+                    sha256: appInfo.sha256 || '',
+                    notes: String(appInfo.notes || ''),
+                    source: 'server'
+                };
+            }
+        } catch (err) {}
+        if (server && APP_VERSION && versionIsNewer(server.version, APP_VERSION)) {
+            candidates.push(server);
+        }
+
+        candidates.sort((a, b) => (versionIsNewer(a.version, b.version) ? -1 : 1));
+        latestApk = candidates[0] || null;
+
+        let serverBehind = false;
+        let serverNotes = '';
+        let serverLatest = '';
+        try {
+            const info = (await fetchJson('/api/update/check', 4000)) || {};
+            serverLatest = String(info.latestVersion || '');
+            serverNotes = String(info.notes || '');
+            serverBehind = Boolean(info.hasUpdate) && info.source !== 'apk';
+        } catch (err) {}
 
         lastUpdateState = {
-            appBehind,
+            appBehind: Boolean(latestApk),
             serverBehind,
-            latestVersion: appBehind ? appLatest : String(info.latestVersion || ''),
-            notes: appBehind ? String(appInfo.notes || info.notes || '') : String(info.notes || '')
+            latestVersion: latestApk ? latestApk.version : serverLatest,
+            notes: latestApk ? String(latestApk.notes || serverNotes || '') : serverNotes,
+            source: latestApk ? latestApk.source : ''
         };
-        setUpdateDot(appBehind || serverBehind);
+        setUpdateDot(lastUpdateState.appBehind || serverBehind);
         showUpdateBanner(lastUpdateState);
         return lastUpdateState;
     } catch (err) {
@@ -921,7 +1022,9 @@ function renderUpdateDialog(state) {
     if (updateSpinner) updateSpinner.classList.add('hidden');
     if (state && state.appBehind) {
         if (updateModalTitle) updateModalTitle.textContent = `فيه تحديث جديد v${state.latestVersion}`;
-        setUpdateStatus(`عندك v${APP_VERSION}، والجديد v${state.latestVersion} على السيرفر.`);
+        setUpdateStatus(state.source === 'github'
+            ? `عندك v${APP_VERSION}، والجديد v${state.latestVersion} على جيتهاب.`
+            : `عندك v${APP_VERSION}، والجديد v${state.latestVersion} على السيرفر.`);
         if (state.notes && updateModalNotes) {
             updateModalNotes.textContent = state.notes;
             updateModalNotes.classList.remove('hidden');
@@ -953,7 +1056,7 @@ function renderUpdateDialog(state) {
 
 async function openUpdateDialog() {
     openUpdateModal();
-    const state = await checkForUpdates({ showResult: true });
+    const state = await checkForUpdates({ force: true });
     renderUpdateDialog(state);
 }
 
@@ -1023,17 +1126,20 @@ async function startAppInstall() {
     wireInstallEvents();
     showProgressBar(true);
     setProgress(0);
-    setUpdateStatus('بيبدأ التنزيل…');
+    setUpdateStatus(latestApk.source === 'github' ? 'بينزّل من جيتهاب…' : 'بيبدأ التنزيل من السيرفر…');
     if (updateActionBtn) {
         updateActionBtn.classList.add('hidden');
         updateActionBtn.disabled = true;
     }
 
+    // The session token belongs to his server only; GitHub never sees it.
+    const sendToken = latestApk.source === 'server';
+
     try {
         await installer.downloadAndInstall({
             url,
             fileName: latestApk.fileName,
-            token: authToken || '',
+            token: sendToken ? (authToken || '') : '',
             sha256: latestApk.sha256 || ''
         });
     } catch (err) {
