@@ -1707,6 +1707,68 @@ async function checkWebState() {
     }
 }
 
+// People who signed up on their own wait here until the owner says yes.
+const seenPending = new Set();
+
+async function loadPendingRequests() {
+    const box = document.getElementById('pending-box');
+    const list = document.getElementById('pending-list');
+    if (!box || !list || !authToken) return;
+    let data;
+    try {
+        data = await api('/api/pending');
+    } catch (err) {
+        return;
+    }
+    const items = (data && Array.isArray(data.pending)) ? data.pending : [];
+    box.classList.toggle('hidden', items.length === 0);
+    list.innerHTML = '';
+
+    items.forEach((person) => {
+        const row = document.createElement('div');
+        row.className = 'admin-user-row';
+
+        const info = document.createElement('span');
+        info.textContent = `${person.username || ''} (${person.email})`.trim();
+        row.appendChild(info);
+
+        const decide = async (action) => {
+            try {
+                await api('/api/pending/decide', { method: 'POST', body: JSON.stringify({ id: person.id, action }) });
+                loadPendingRequests();
+            } catch (err) {
+                info.textContent = `${info.textContent} — ${err.message}`;
+            }
+        };
+
+        const yes = document.createElement('button');
+        yes.type = 'button';
+        yes.className = 'btn-primary btn-tiny';
+        yes.textContent = 'وافق';
+        yes.addEventListener('click', () => decide('approve'));
+
+        const no = document.createElement('button');
+        no.type = 'button';
+        no.className = 'btn-secondary btn-tiny';
+        no.textContent = 'ارفض';
+        no.addEventListener('click', () => decide('refuse'));
+
+        row.appendChild(yes);
+        row.appendChild(no);
+        list.appendChild(row);
+    });
+
+    const fresh = items.filter((person) => !seenPending.has(String(person.id)));
+    items.forEach((person) => seenPending.add(String(person.id)));
+    if (fresh.length && typeof Notification !== 'undefined') {
+        try {
+            if (Notification.permission === 'granted' || Notification.permission === 'default') {
+                new Notification('ميمورا', { body: `حد طلب يدخل: ${fresh.map((p) => p.email).join(', ')}` });
+            }
+        } catch (err) {}
+    }
+}
+
 async function loadAdminOverview() {
     try {
         const data = await api('/api/admin/overview');
@@ -1724,6 +1786,7 @@ async function loadAdminOverview() {
         document.getElementById('tool-primary-url').value = localStorage.getItem(API_URL_KEY) || '';
         document.getElementById('tool-backup-url').value = data.settings.BACKUP_URL || '';
         document.getElementById('tool-port').value = data.settings.PORT || 3000;
+        loadPendingRequests();
         document.getElementById('tool-allow-signup').checked = Boolean(data.settings.ALLOW_SIGNUP);
         document.getElementById('tool-require-otp').checked = Boolean(data.settings.REQUIRE_OTP);
 
@@ -1976,6 +2039,13 @@ authForm.addEventListener('submit', async (e) => {
             method: 'POST',
             body: JSON.stringify(payload)
         });
+
+        if (data && data.pending) {
+            setAuthLoading(false);
+            authError.textContent = data.message || 'حسابك مستني موافقة المالك قبل ما تدخل.';
+            authError.classList.remove('hidden');
+            return;
+        }
 
         if (data.requiresOtp) {
             pendingOtpPhone = data.phone;
@@ -3049,6 +3119,8 @@ async function init() {
     window.addEventListener('focus', () => checkForUpdates());
     checkWebState();
     setInterval(checkWebState, 60000);
+    // While the owner has the app open, keep an eye out for people waiting to be let in.
+    setInterval(loadPendingRequests, 60000);
     if (webClosedRetry) webClosedRetry.addEventListener('click', () => checkWebState());
     if (usbLogRefresh) usbLogRefresh.addEventListener('click', () => loadUsbAccessLog());
 

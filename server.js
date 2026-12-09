@@ -207,6 +207,7 @@ function publicUser(user) {
         username: user.username,
         email: user.email,
         phone: user.phone || '',
+        status: user.status || 'active',
         role: isOwnerEmail(user.email) ? 'admin' : 'user'
     };
 }
@@ -1147,6 +1148,41 @@ function mergeDb(local, remote) {
     }
 
 
+    // ---- People waiting for the owner's yes (owner only) --------------------
+    if (pathname === '/api/pending' && req.method === 'GET') {
+        const user = getAuthUser(req);
+        if (!isOwnerUser(user)) return sendJson(res, 403, { error: 'Admin access required' });
+        const data = db.readDb();
+        const pending = (data.users || [])
+            .filter((u) => u.status === 'pending')
+            .map((u) => ({ id: u.id, username: u.username || '', email: u.email || '', createdAt: u.createdAt || '' }));
+        return sendJson(res, 200, { pending });
+    }
+
+    if (pathname === '/api/pending/decide' && req.method === 'POST') {
+        const user = getAuthUser(req);
+        if (!isOwnerUser(user)) return sendJson(res, 403, { error: 'Admin access required' });
+        try {
+            const body = await readBody(req);
+            const id = String(body.id || '');
+            const action = String(body.action || '');
+            if (!id || (action !== 'approve' && action !== 'refuse')) {
+                return sendJson(res, 400, { error: 'id and action (approve|refuse) are required' });
+            }
+            const data = db.readDb();
+            const target = (data.users || []).find((u) => String(u.id) === id);
+            if (!target) return sendJson(res, 404, { error: 'No such account' });
+            target.status = action === 'approve' ? 'active' : 'refused';
+            target.decidedAt = new Date().toISOString();
+            target.decidedBy = user.email;
+            saveAndSync(data);
+            logEvent('pending-' + action, target.id, target.email);
+            return sendJson(res, 200, { ok: true, user: publicUser(target) });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
     // ---- Invite codes (owner only) -----------------------------------------
     if (pathname === '/api/invites' && req.method === 'GET') {
         const user = getAuthUser(req);
@@ -1216,12 +1252,15 @@ function mergeDb(local, remote) {
                 return sendJson(res, 409, { error: 'This username is already taken' });
             }
 
+            // An invite was handed out by the owner, so that account is in. Anyone signing
+            // up on their own waits for the owner to approve them.
             const newUser = {
                 id: Date.now(),
                 username,
                 email,
                 phone,
                 role: 'user',
+                status: inviteUsable(invite) ? 'active' : 'pending',
                 passwordHash: hashPassword(password),
                 createdAt: new Date().toISOString()
             };
@@ -1232,6 +1271,15 @@ function mergeDb(local, remote) {
                 invite.usedAt = new Date().toISOString();
                 writeInvites(invites);
             }
+            if (newUser.status === 'pending') {
+                saveAndSync(data);
+                logEvent('signup-pending', newUser.id, newUser.email);
+                return sendJson(res, 202, {
+                    pending: true,
+                    message: 'حسابك اتعمل، ومستني موافقة المالك قبل ما تدخل.'
+                });
+            }
+
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
             bindAddressToUser(data, newUser, clientIp);
@@ -1286,6 +1334,13 @@ function mergeDb(local, remote) {
                     u.email === identifier ||
                     (u.username && u.username.toLowerCase() === identifier)
             );
+
+            if (user && user.status === 'pending') {
+                return sendJson(res, 403, { error: 'حسابك مستني موافقة المالك لسه.', pending: true });
+            }
+            if (user && user.status === 'refused') {
+                return sendJson(res, 403, { error: 'الطلب ده اترفض.' });
+            }
 
             if (!user || !verifyPassword(password, user.passwordHash)) {
                 const now = Date.now();
