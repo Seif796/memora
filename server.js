@@ -388,23 +388,58 @@ function findLocalApk() {
 // The phone watches GitHub itself. When a real release appears it pulls the APK into
 // releases/, so every device on this server can also fetch it from here, and it tells the
 // people who use this server that an update is out.
-const GITHUB_CHECK_MS = 30 * 60 * 1000;
+const GITHUB_CHECK_MS = 5 * 60 * 1000;
+const GITHUB_SEEN_FILE = path.join(__dirname, 'Secert', 'github-seen.json');
 let githubSyncRunning = false;
-let lastGithubSeen = '';
+let lastGithubSeen = readGithubSeen();
 
-function notifyUpdateToEveryone(meta) {
-    const store = db.readDb();
-    const targets = new Set();
-    const ownerChat = process.env.TELEGRAM_CHAT_ID || cachedChatIdValue();
-    if (ownerChat) targets.add(String(ownerChat));
-    for (const user of (store.users || [])) {
-        if (user && user.tgChatId) targets.add(String(user.tgChatId));
+// Where the watcher got to, so a restart does not re-announce the same release.
+function readGithubSeen() {
+    try {
+        const saved = JSON.parse(fs.readFileSync(GITHUB_SEEN_FILE, 'utf8'));
+        return String(saved.version || '');
+    } catch {
+        return '';
     }
-    const text = `فيه تحديث جديد لميمورا v${meta.version} نزل على السيرفر.\nافتح التطبيق واضغط زرار تحديث، وهتلاقي النسخة الجديدة جاهزة.`;
-    for (const chatId of targets) {
+}
+
+function saveGithubSeen(version) {
+    try {
+        fs.mkdirSync(path.dirname(GITHUB_SEEN_FILE), { recursive: true });
+        fs.writeFileSync(GITHUB_SEEN_FILE, JSON.stringify({ version, seenAt: new Date().toISOString() }, null, 2), 'utf8');
+    } catch {}
+}
+
+// Everyone on this server hears about it: the Telegram chats, and every phone with a
+// number saved, because a WhatsApp message is what actually makes the phone buzz when
+// the app is closed.
+async function notifyUpdateToEveryone(release) {
+    const store = db.readDb();
+    const chats = new Set();
+    const ownerChat = process.env.TELEGRAM_CHAT_ID || cachedChatIdValue();
+    if (ownerChat) chats.add(String(ownerChat));
+    const phones = new Set();
+    for (const user of (store.users || [])) {
+        if (!user) continue;
+        if (user.tgChatId) chats.add(String(user.tgChatId));
+        if (user.phone) phones.add(String(user.phone));
+    }
+    const ownerPhone = normalizePhone(process.env.WHATSAPP_BOT_PHONE || '');
+    if (ownerPhone) phones.add(ownerPhone);
+
+    const how = release.hasApk
+        ? 'افتح التطبيق واضغط زرار تحديث، وهتلاقي النسخة الجديدة جاهزة.'
+        : 'التحديث ده بيتنزّل جوه التطبيق لوحده: افتح ميمورا، الزرار فوق هيبقى أخضر، دوس نزّل التحديث.';
+    const text = `فيه تحديث جديد لميمورا v${release.version}.\n${how}`;
+
+    for (const chatId of chats) {
         sendTelegramMessage(text, chatId).catch(() => {});
     }
-    return targets.size;
+    let whatsapp = 0;
+    for (const phone of phones) {
+        sendWhatsAppMessage(phone, text).then((sent) => { if (sent) whatsapp += 1; }).catch(() => {});
+    }
+    return { telegram: chats.size, whatsapp: phones.size };
 }
 
 function cachedChatIdValue() {
@@ -419,29 +454,35 @@ async function syncGithubRelease(force) {
     if (githubSyncRunning) return { ok: false, reason: 'busy' };
     githubSyncRunning = true;
     try {
-        const found = await githubUpdate.fetchGithubApk();
+        const found = await githubUpdate.fetchGithubRelease();
         const current = githubUpdate.currentPublishedVersion();
         if (!found) return { ok: true, action: 'none', current };
-        lastGithubSeen = found.version;
-        if (!githubUpdate.normalizeVersion(found.version)) return { ok: true, action: 'none', current };
-        const isNewer = (() => {
-            const a = String(found.version).split('.').map((n) => parseInt(n, 10) || 0);
-            const b = String(current).split('.').map((n) => parseInt(n, 10) || 0);
-            for (let i = 0; i < Math.max(a.length, b.length); i++) {
-                if ((a[i] || 0) > (b[i] || 0)) return true;
-                if ((a[i] || 0) < (b[i] || 0)) return false;
-            }
-            return false;
-        })();
-        if (!isNewer) return { ok: true, action: 'none', current, seen: found.version };
+        // First run after this watcher was installed: remember where GitHub is and stay
+        // quiet, so he does not get told about the release he is already on.
+        if (!lastGithubSeen) {
+            lastGithubSeen = found.version;
+            saveGithubSeen(found.version);
+            console.log(`[Update] watching GitHub from v${found.version}`);
+            return { ok: true, action: 'baseline', version: found.version, current };
+        }
+        if (!isNewerVersion(found.version, lastGithubSeen)) {
+            return { ok: true, action: 'none', current, seen: lastGithubSeen };
+        }
 
-        const dl = await fetch(found.url, { signal: AbortSignal.timeout(120000) });
-        if (!dl.ok) return { ok: false, reason: `GitHub answered ${dl.status}` };
-        const buffer = Buffer.from(await dl.arrayBuffer());
-        const meta = githubUpdate.publishApk(buffer, found.version, found.notes);
-        const notified = notifyUpdateToEveryone(meta);
-        console.log(`[Update] v${meta.version} pulled from GitHub, ${notified} chat(s) told`);
-        return { ok: true, action: 'published', version: meta.version, notified };
+        // An APK release is also pulled onto this phone, so every device can install it
+        // from here. An interface-only release just gets announced.
+        let published = null;
+        if (found.apkUrl) {
+            const dl = await fetch(found.apkUrl, { signal: AbortSignal.timeout(120000) });
+            if (!dl.ok) return { ok: false, reason: `GitHub answered ${dl.status}` };
+            const buffer = Buffer.from(await dl.arrayBuffer());
+            published = githubUpdate.publishApk(buffer, found.version, found.notes);
+        }
+        lastGithubSeen = found.version;
+        saveGithubSeen(found.version);
+        const told = await notifyUpdateToEveryone({ version: found.version, hasApk: !!published });
+        console.log(`[Update] v${found.version} on GitHub, ${told.telegram} telegram chat(s) and ${told.whatsapp} whatsapp number(s) told`);
+        return { ok: true, action: published ? 'published' : 'announced', version: found.version, notified: told };
     } catch (err) {
         return { ok: false, reason: err.message };
     } finally {
@@ -1035,6 +1076,13 @@ function mergeDb(local, remote) {
                 }
             }
         } catch {}
+
+        // The watcher's own last look at GitHub counts too, so a release is never missed
+        // because raw.githubusercontent answered from a stale cache.
+        if (lastGithubSeen && isNewerVersion(lastGithubSeen, latestVersion)) {
+            latestVersion = lastGithubSeen;
+            source = 'watcher';
+        }
 
         if (release && isNewerVersion(release.version, latestVersion)) {
             latestVersion = release.version;

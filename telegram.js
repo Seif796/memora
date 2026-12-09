@@ -398,7 +398,10 @@ function publishApk(buffer, version, notes) {
     return meta;
 }
 
-async function fetchGithubApk() {
+// The newest real release on GitHub, whether or not it carries an APK. Interface-only
+// releases (a tag whose files the app pulls into itself) have no APK asset, and they still
+// count: the phone has to hear about those too.
+async function fetchGithubRelease() {
     const res = await fetch(`https://api.github.com/repos/${GH_REPO}/releases?per_page=30`, {
         headers: { 'User-Agent': 'Memora', Accept: 'application/vnd.github+json' },
         signal: AbortSignal.timeout(20000)
@@ -408,30 +411,46 @@ async function fetchGithubApk() {
     if (!Array.isArray(list)) throw new Error('GitHub sent something unexpected');
     let best = null;
     for (const release of list) {
-        if (!release || release.draft) continue;
-        const tag = String(release.tag_name || '');
+        if (!release || release.draft || release.prerelease) continue;
+        // Only a vX.Y.Z tag is a version. The Actions workflow publishes "v<run number>"
+        // releases, and those must never be mistaken for one.
+        const tagged = /^v?(\d+\.\d+\.\d+)$/.exec(String(release.tag_name || ''));
+        if (!tagged) continue;
+        const version = normalizeVersion(tagged[1]);
+        if (!version) continue;
+        if (best && !versionNewer(version, best.version)) continue;
+        // Only a file named exactly Memora-x.y.z.apk counts as the APK for this version.
+        let apk = null;
         for (const asset of (release.assets || [])) {
             const name = String(asset.name || '');
-            if (!/\.apk$/i.test(name)) continue;
-            // Only a file named exactly Memora-x.y.z.apk counts. The Actions workflow
-            // publishes "Memora-<run number>.apk", so its builds can never be mistaken for
-            // a version and can never outrank a real release.
             const canonical = /^memora-(\d+\.\d+\.\d+)\.apk$/i.exec(name);
             if (!canonical) continue;
-            const version = normalizeVersion(canonical[1]);
-            if (!version) continue;
-            if (!best || versionNewer(version, best.version)) {
-                best = {
-                    version,
-                    url: asset.browser_download_url,
-                    name,
-                    size: asset.size || 0,
-                    notes: String(release.body || release.name || '').slice(0, 600)
-                };
-            }
+            if (normalizeVersion(canonical[1]) !== version) continue;
+            apk = { url: asset.browser_download_url, name, size: asset.size || 0 };
         }
+        best = {
+            version,
+            tag: String(release.tag_name || ''),
+            apkUrl: apk ? apk.url : '',
+            apkName: apk ? apk.name : '',
+            apkSize: apk ? apk.size : 0,
+            notes: String(release.body || release.name || '').slice(0, 600),
+            publishedAt: release.published_at || ''
+        };
     }
     return best;
+}
+
+async function fetchGithubApk() {
+    const found = await fetchGithubRelease();
+    if (!found || !found.apkUrl) return null;
+    return {
+        version: found.version,
+        url: found.apkUrl,
+        name: found.apkName,
+        size: found.apkSize,
+        notes: found.notes
+    };
 }
 
 async function uploadUpdateFromGithub(chatId) {
@@ -934,8 +953,8 @@ function initTelegramBot() {
 }
 
 module.exports = {
-    __update: { fetchGithubApk, uploadUpdateFromGithub, publishApk, currentPublishedVersion, normalizeVersion },
-    githubUpdate: { fetchGithubApk, publishApk, currentPublishedVersion, normalizeVersion },
+    __update: { fetchGithubApk, fetchGithubRelease, uploadUpdateFromGithub, publishApk, currentPublishedVersion, normalizeVersion },
+    githubUpdate: { fetchGithubApk, fetchGithubRelease, publishApk, currentPublishedVersion, normalizeVersion },
     runTextCommand,
     initTelegramBot,
     sendTelegramMessage,
