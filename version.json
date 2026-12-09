@@ -1,8 +1,8 @@
 {
-  "version": "2.6.11",
+  "version": "2.6.12",
   "notes": "التحديث بقى ينزل من غير ما يقولك الملفات مش مطابقة. تحسينات على لوحة التحكم في البوت.",
-  "desktopVersion": "2.6.11",
-  "desktopSha256": "5ce948775edd1d1e778749ce4aaab8b86af6c6ed4c5eeb9574e997c5c1b2a256",
+  "desktopVersion": "2.6.12",
+  "desktopSha256": "b256d3524c5cf09732a8d9664faa2c8adef29627a2debf8c58257557013abcad",
   "controlVersion": "1.0.0",
   "controlSha256": "6f32d66a0979440d6e50aedb5dc8861d3d412bb34a395b59d06553d2a434fe5a"
 }

@@ -1,7 +1,7 @@
 {
   "name": "memora-desktop",
   "productName": "Memora",
-  "version": "2.6.11",
+  "version": "2.6.12",
   "description": "Memora for Windows",
   "main": "main.js",
   "author": "Seif Hamza",
