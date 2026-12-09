@@ -14,3 +14,8 @@ Backups/
 .tmp/
 .memora-security.json
 .memora-security.log
+releases/
+Receive/
+*.log
+.env.*
+!.env.example

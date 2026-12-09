@@ -30,6 +30,72 @@ function getServerList() {
     return list;
 }
 
+// Runs a real request to each server URL and prints exactly what happened, so a phone that
+// cannot reach its server says why instead of leaving us guessing.
+async function runServerCheck() {
+    const out = document.getElementById('server-check-result');
+    if (!out) return;
+    out.textContent = 'Checking...';
+    const lines = [];
+    lines.push('Page origin: ' + window.location.origin);
+    lines.push('Native HTTP: ' + (nativeHttpPlugin() ? 'available (CORS rules do not apply)' : 'not available (WebView fetch only)'));
+
+    for (const base of getServerList()) {
+        const url = (base || window.location.origin) + '/api/health';
+        const started = Date.now();
+        try {
+            const res = await attemptRequest(base, '/api/health', {}, {}, 5000);
+            let body = '';
+            try {
+                body = JSON.stringify(await res.json());
+            } catch (e) {
+                body = '';
+            }
+            lines.push(url + ' -> HTTP ' + res.status + ' via ' + (lastRequestVia || 'fetch') + ' in ' + (Date.now() - started) + 'ms' + (body ? ' ' + body.slice(0, 120) : ''));
+        } catch (err) {
+            lines.push(url + ' -> failed in ' + (Date.now() - started) + 'ms: ' + (err && err.name ? err.name + ': ' : '') + (err && err.message ? err.message : err));
+            if (err && err.nativeMessage) lines.push('   native HTTP said: ' + err.nativeMessage);
+            if (!nativeHttpPlugin()) {
+                try {
+                    await fetch(url, { mode: 'no-cors', cache: 'no-store' });
+                    lines.push('   a no-cors request went through, so the server answered and the browser blocked the response (CORS)');
+                } catch (err2) {
+                    lines.push('   no-cors also failed: ' + (err2 && err2.message ? err2.message : err2));
+                }
+            }
+        }
+    }
+    out.textContent = lines.join('\n');
+}
+
+// Which server URL the app is really talking to. Shown in the Admin panel so a base URL
+// that does not answer is visible instead of being a mystery.
+let lastGoodBase = '';
+let serverStatus = 'unknown'; // unknown | ok | down
+
+function describeServerTarget() {
+    const bases = getServerList().map((b) => b || window.location.origin).filter(Boolean);
+    return bases.length ? bases.join(' then ') : '(no server URL set)';
+}
+
+function updateServerIndicator() {
+    const box = document.getElementById('server-indicator');
+    const text = document.getElementById('server-indicator-text');
+    if (!box || !text) return;
+    box.classList.remove('ok', 'down');
+    if (serverStatus === 'ok') {
+        box.classList.add('ok');
+        text.textContent = 'Connected to ' + (lastGoodBase || window.location.origin);
+    } else if (serverStatus === 'down') {
+        box.classList.add('down');
+        text.textContent = 'Not reachable. Tried ' + describeServerTarget();
+    } else {
+        text.textContent = 'Trying ' + describeServerTarget();
+    }
+}
+
+updateServerIndicator();
+
 // Auth elements
 const authView = document.getElementById('auth-view');
 const loadingView = document.getElementById('loading-view');
@@ -52,7 +118,25 @@ const updateBanner = document.getElementById('update-banner');
 const updateTitle = document.getElementById('update-title');
 const updateNotes = document.getElementById('update-notes');
 const applyUpdateBtn = document.getElementById('apply-update-btn');
+const updateBtn = document.getElementById('update-btn');
+const updateDot = document.getElementById('update-dot');
+const updateModal = document.getElementById('update-modal');
+const updateModalTitle = document.getElementById('update-modal-title');
+const updateSpinner = document.getElementById('update-spinner');
+const updateModalStatus = document.getElementById('update-modal-status');
+const updateModalNotes = document.getElementById('update-modal-notes');
+const updateProgress = document.getElementById('update-progress');
+const updateProgressFill = document.getElementById('update-progress-fill');
+const updatePercent = document.getElementById('update-percent');
+const updateActionBtn = document.getElementById('update-modal-action');
+const updateCloseBtn = document.getElementById('update-modal-close');
 
+const appVersionChip = document.getElementById('app-version-chip');
+const statsProgressFill = document.getElementById('stats-progress-fill');
+const moreOptionsBtn = document.getElementById('more-options-btn');
+const moreOptions = document.getElementById('more-options');
+const guestBtn = document.getElementById('guest-btn');
+const authGuestText = document.getElementById('auth-guest-text');
 const authTabsContainer = document.querySelector('.auth-tabs');
 const authTabs = document.querySelectorAll('.auth-tab');
 const authForm = document.getElementById('auth-form');
@@ -69,6 +153,10 @@ const otpForm = document.getElementById('otp-form');
 const otpInfo = document.getElementById('otp-info');
 const authOtp = document.getElementById('auth-otp');
 const otpError = document.getElementById('otp-error');
+const authRetryRow = document.getElementById('auth-retry-row');
+const authRetryBtn = document.getElementById('auth-retry-btn');
+const otpRetryRow = document.getElementById('otp-retry-row');
+const otpRetryBtn = document.getElementById('otp-retry-btn');
 const backAuthBtn = document.getElementById('back-auth-btn');
 
 // Task elements
@@ -160,17 +248,217 @@ async function flushQueue() {
 }
 window.addEventListener("online", () => { flushQueue().then((n) => { if (n && typeof loadTasks === "function") loadTasks(); }); });
 
+// Accounts live on the server, never on the phone. If the server cannot be reached these
+// calls fail with a clear message instead of quietly creating a local account that the
+// Telegram bot and the admin panel can never see.
+const AUTH_ONLY_PATHS = ['/api/auth/signup', '/api/auth/login', '/api/auth/verify-otp', '/api/auth/me', '/api/auth/signout'];
+
+function isAuthPath(path) {
+    return AUTH_ONLY_PATHS.indexOf(String(path)) > -1;
+}
+
+function serverUnreachableMessage() {
+    const bases = getServerList().filter(Boolean);
+    const where = bases.length ? bases.join(' or ') : '(no server URL set)';
+    return 'مش قادر أوصل للسيرفر. اتأكد إن السيرفر شغال على الموبايل.\n(Server: ' + where + ')';
+}
+
+// No request may hang forever: every call gets a hard budget, so a server that is off or
+// unreachable fails in seconds with a visible message instead of an endless spinner.
+const API_TIMEOUT_MS = 10000;
+// Each server URL gets its own ceiling inside that budget, so a dead first URL cannot eat
+// the whole budget and leave the backup URL untried.
+const API_ATTEMPT_TIMEOUT_MS = 5000;
+
+function serverDownError() {
+    const err = new Error(serverUnreachableMessage());
+    err.offline = true;
+    return err;
+}
+
+// The WebView enforces CORS and mixed-content rules on fetch, so a server that answers in a
+// browser can still refuse the app. When fetch is refused that way, ask the same URL through
+// Capacitor's native HTTP layer, which is not subject to those rules.
+let lastRequestVia = '';
+let lastNativeError = '';
+
+function nativeHttpPlugin() {
+    const cap = window.Capacitor;
+    if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return null;
+    const plugins = cap.Plugins || {};
+    const plugin = plugins.CapacitorHttp;
+    return plugin && typeof plugin.request === 'function' ? plugin : null;
+}
+
+function isNetworkError(err) {
+    if (!err) return true;
+    const name = String(err.name || '');
+    const msg = String(err.message || '');
+    return name === 'AbortError' || name === 'TypeError' || /failed to fetch|networkerror|network request failed|load failed/i.test(msg);
+}
+
+async function fetchWithTimeout(url, options, headers, attemptMs) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), attemptMs) : null;
+    try {
+        return await fetch(url, { ...options, headers, signal: controller ? controller.signal : options.signal });
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+async function nativeRequest(url, options, headers, attemptMs) {
+    const plugin = nativeHttpPlugin();
+    if (!plugin) throw new Error('Failed to fetch');
+    const method = String(options.method || 'GET').toUpperCase();
+    let data;
+    if (options.body) {
+        try {
+            data = JSON.parse(options.body);
+        } catch (e) {
+            data = options.body;
+        }
+    }
+    const res = await plugin.request({
+        url,
+        method,
+        headers,
+        data,
+        connectTimeout: attemptMs,
+        readTimeout: attemptMs
+    });
+    let body = res ? res.data : null;
+    if (typeof body === 'string' && body.trim()) {
+        try {
+            body = JSON.parse(body);
+        } catch (e) {
+            body = null;
+        }
+    }
+    const status = Number((res && res.status) || 0);
+    return {
+        ok: status >= 200 && status < 300,
+        status,
+        headers: { get: () => 'application/json' },
+        json: async () => body
+    };
+}
+
+async function attemptRequest(base, path, options, headers, attemptMs) {
+    const url = `${base}${path}`;
+    try {
+        const res = await fetchWithTimeout(url, options, headers, attemptMs);
+        lastRequestVia = 'fetch';
+        return res;
+    } catch (err) {
+        if (!isNetworkError(err) || !nativeHttpPlugin()) throw err;
+        try {
+            const res = await nativeRequest(url, options, headers, attemptMs);
+            lastRequestVia = 'native';
+            return res;
+        } catch (nativeErr) {
+            lastNativeError = String((nativeErr && nativeErr.message) || nativeErr);
+            const wrapped = new Error('Failed to fetch');
+            wrapped.nativeMessage = lastNativeError;
+            throw wrapped;
+        }
+    }
+}
+
+// Guest mode: no account, no server. Everything stays in this phone's storage.
+let guestMode = false;
+const GUEST_TASKS_KEY = 'memora_guest_tasks';
+const SIGNED_OUT_KEY = 'memora_signed_out';
+
+function guestTasks() {
+    try {
+        const list = JSON.parse(localStorage.getItem(GUEST_TASKS_KEY) || '[]');
+        return Array.isArray(list) ? list : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveGuestTasks(list) {
+    localStorage.setItem(GUEST_TASKS_KEY, JSON.stringify(list));
+}
+
+function guestApi(path, options = {}) {
+    const method = (options.method || 'GET').toUpperCase();
+    const body = options.body ? JSON.parse(options.body) : {};
+
+    if (path === '/api/auth/me') {
+        return { user: { id: 'guest', username: 'Guest', role: 'guest' } };
+    }
+
+    if (path === '/api/tasks' && method === 'GET') {
+        return { tasks: guestTasks() };
+    }
+
+    if (path === '/api/tasks' && method === 'POST') {
+        const task = {
+            id: Date.now(),
+            title: String(body.title || '').trim().slice(0, 200),
+            note: String(body.note || '').slice(0, 1000),
+            placeName: String(body.placeName || '').slice(0, 200),
+            lat: typeof body.lat === 'number' ? body.lat : null,
+            lng: typeof body.lng === 'number' ? body.lng : null,
+            radius: parseInt(body.radius, 10) || 200,
+            dueAt: body.dueAt || null,
+            done: false,
+            notified: false,
+            createdAt: new Date().toISOString()
+        };
+        const list = guestTasks();
+        list.unshift(task);
+        saveGuestTasks(list);
+        return { task };
+    }
+
+    const one = /^\/api\/tasks\/([^/]+)$/.exec(path);
+    if (one) {
+        const list = guestTasks();
+        const index = list.findIndex((t) => String(t.id) === String(one[1]));
+        if (index === -1) throw new Error('That task is not here any more');
+        if (method === 'PATCH') {
+            Object.assign(list[index], body);
+            saveGuestTasks(list);
+            return { task: list[index] };
+        }
+        if (method === 'DELETE') {
+            list.splice(index, 1);
+            saveGuestTasks(list);
+            return { ok: true };
+        }
+    }
+
+    // Anything else has no meaning without an account.
+    return {};
+}
+
 async function api(path, options = {}) {
+    if (guestMode) return guestApi(path, options);
     const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
     if (authToken) {
         headers.Authorization = `Bearer ${authToken}`;
     }
 
     const isFileProtocol = window.location.protocol === 'file:';
+    let networkFailed = false;
     if (!isFileProtocol) {
+        const deadline = Date.now() + API_TIMEOUT_MS;
         for (const base of getServerList()) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) {
+                networkFailed = true;
+                break;
+            }
+            const attemptMs = Math.min(API_ATTEMPT_TIMEOUT_MS, remaining);
             try {
-                const res = await fetch(`${base}${path}`, { ...options, headers });
+                const res = await attemptRequest(base, path, options, headers, attemptMs);
+                lastGoodBase = base || window.location.origin;
+                serverStatus = 'ok';
+                updateServerIndicator();
                 const contentType = res.headers.get('content-type') || '';
                 if (contentType.includes('application/json')) {
                     const data = await res.json();
@@ -198,15 +486,29 @@ async function api(path, options = {}) {
                     return data;
                 }
             } catch (err) {
-                if (err && err.message && err.message !== 'Failed to fetch') {
+                const aborted = err && (err.name === 'AbortError' || /abort/i.test(err.message || ''));
+                if (err && err.message && err.message !== 'Failed to fetch' && !aborted) {
                     throw err;
                 }
-                // Try next backup server on network failure
+                // Network failure or timeout: try the next server, then fall back below.
+                networkFailed = true;
             }
         }
     }
 
+    if (networkFailed) {
+        serverStatus = 'down';
+        updateServerIndicator();
+    }
+
+    if (networkFailed && (isAuthPath(path) || authToken)) {
+        // Signed in on the server, so local storage is not a stand-in for it: say the
+        // server is unreachable instead of quietly showing empty or stale data.
+        throw serverDownError();
+    }
+
     const out = await localApi(path, options);
+    if (networkFailed && out && typeof out === 'object') out.__offline = true;
     if ((options.method || "GET").toUpperCase() !== "GET") queuePush(path, options);
     return out;
 }
@@ -403,20 +705,53 @@ authTabs.forEach((tab) => {
     });
 });
 
+let loadingWatchdog = null;
+const LOADING_WATCHDOG_MS = 20000;
+
+function markSignedIn() {
+    guestMode = false;
+    localStorage.removeItem(SIGNED_OUT_KEY);
+    if (signoutBtn) signoutBtn.textContent = 'Sign Out';
+}
+
+function continueAsGuest() {
+    guestMode = true;
+    tasks = guestTasks();
+    showAppView({ id: 'guest', username: 'Guest', role: 'guest' });
+    if (signoutBtn) signoutBtn.textContent = 'Sign in';
+    renderTasks();
+    updateStats();
+    requestPermissions();
+    showBanner('You are browsing as a guest. Tasks stay on this phone.');
+}
+
 function showAuthView() {
+    clearTimeout(loadingWatchdog);
     loadingView.classList.add('hidden');
     authView.classList.remove('hidden');
     appView.classList.add('hidden');
     userBar.classList.add('hidden');
 }
 
+// A spinner must never be the last thing he sees: if the app is still on the loading
+// screen after this long, fall back to the login form with a clear message.
 function showLoadingView() {
     authView.classList.add('hidden');
     appView.classList.add('hidden');
     loadingView.classList.remove('hidden');
+    clearTimeout(loadingWatchdog);
+    loadingWatchdog = setTimeout(() => {
+        if (!loadingView.classList.contains('hidden')) {
+            showAuthView();
+            authError.textContent = serverUnreachableMessage();
+            authError.classList.remove('hidden');
+            authRetryRow.classList.remove('hidden');
+        }
+    }, LOADING_WATCHDOG_MS);
 }
 
 function showAppView(user) {
+    clearTimeout(loadingWatchdog);
     currentUser = user;
     loadingView.classList.add('hidden');
     authView.classList.add('hidden');
@@ -426,39 +761,338 @@ function showAppView(user) {
     const bdi = document.createElement('bdi');
     bdi.textContent = user.username;
     userGreeting.append('Hi, ', bdi);
+    if (user.role === 'admin') {
+        const badge = document.createElement('span');
+        badge.className = 'admin-badge';
+        badge.textContent = 'admin';
+        badge.title = 'This account can open the admin panel';
+        userGreeting.append(' ', badge);
+    }
     if (adminToggleBtn) adminToggleBtn.classList.toggle('hidden', user.role !== 'admin');
     adminPanel.classList.add('hidden');
-    if (user.role === 'admin' && /[?&]panel=1/.test(location.search)) { adminPanel.classList.remove('hidden'); loadAdminOverview(); }
+    if (user.role === 'admin' && /[?&]panel=1/.test(location.search)) { adminPanel.classList.remove('hidden'); loadAdminOverview(); runServerCheck(); }
 }
 
-async function checkForUpdates() {
+// Two different things can be out of date, and they are fixed in different ways:
+//   1. the files the Termux server runs (server.js, index.html, app.js, index.css...) -
+//      /api/update/apply downloads them from GitHub and restarts the server.
+//   2. the app itself - the APK carries its own copy of this page, so a new APK has to
+//      be downloaded and installed by Android. Nothing inside the page can install it.
+const APP_VERSION = String(window.MEMORA_APP_VERSION || '').trim();
+if (appVersionChip && APP_VERSION) appVersionChip.textContent = `v${APP_VERSION}`;
+if (systemVersionBadge && APP_VERSION) systemVersionBadge.textContent = `v${APP_VERSION}`;
+const appUpdateLine = document.getElementById('app-update-line');
+const appUpdateBtn = document.getElementById('app-update-btn');
+
+function nativeInstaller() {
     try {
-        const res = await fetch(`${API_BASE}/api/update/check`);
-        if (!res.ok) return;
-        const info = await res.json();
-        if (info.hasUpdate) {
-            updateTitle.textContent = `New Update Available: v${info.latestVersion}`;
-            updateNotes.textContent = info.notes || 'A new version of Memora is ready.';
-            updateBanner.classList.remove('hidden');
-        }
-    } catch {
-        // Ignore if running in offline/static mode
+        const Cap = window.Capacitor;
+        if (!Cap) return null;
+        if (Cap.Plugins && Cap.Plugins.MemoraInstall) return Cap.Plugins.MemoraInstall;
+        if (typeof Cap.registerPlugin === 'function') return Cap.registerPlugin('MemoraInstall');
+    } catch (e) {}
+    return null;
+}
+
+function versionIsNewer(remote, local) {
+    const r = String(remote || '0').split('.');
+    const l = String(local || '0').split('.');
+    const len = Math.max(r.length, l.length);
+    for (let i = 0; i < len; i++) {
+        const a = Number(r[i]) || 0;
+        const b = Number(l[i]) || 0;
+        if (a > b) return true;
+        if (a < b) return false;
+    }
+    return false;
+}
+
+// ---- update flow -----------------------------------------------------------
+// One visible control for everybody: the تحديث pill next to the version chip. It opens a
+// centred dialog, checks the phone's server, and when there is a newer APK it downloads it
+// with a real progress bar and hands it to Android's installer.
+const UPDATE_RECHECK_MS = 15000; // the server lives on this phone, so a poll is almost free
+let latestApk = null;
+let updateCheckBusy = false;
+let updateAction = 'none';        // install | permission | server | none
+let installEventsWired = false;
+let lastUpdateState = { appBehind: false, serverBehind: false, latestVersion: '', notes: '' };
+
+function setUpdateDot(on) {
+    if (!updateDot) return;
+    updateDot.classList.toggle('hidden', !on);
+}
+
+function setUpdateStatus(text, isError) {
+    if (!updateModalStatus) return;
+    updateModalStatus.textContent = text || '';
+    updateModalStatus.classList.toggle('error', Boolean(isError));
+}
+
+function showProgressBar(on) {
+    if (updateProgress) updateProgress.classList.toggle('hidden', !on);
+    if (updatePercent) updatePercent.classList.toggle('hidden', !on);
+}
+
+function setProgress(percent) {
+    const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    if (updateProgressFill) updateProgressFill.style.width = value + '%';
+    if (updatePercent) updatePercent.textContent = value + '%';
+}
+
+function openUpdateModal() {
+    if (!updateModal) return;
+    updateModal.classList.remove('hidden');
+    if (updateSpinner) updateSpinner.classList.remove('hidden');
+    if (updateModalTitle) updateModalTitle.textContent = 'التحديثات';
+    if (updateModalNotes) { updateModalNotes.textContent = ''; updateModalNotes.classList.add('hidden'); }
+    if (updateActionBtn) { updateActionBtn.classList.add('hidden'); updateActionBtn.disabled = true; }
+    updateAction = 'none';
+    showProgressBar(false);
+    setProgress(0);
+    setUpdateStatus('بيدور على تحديثات…');
+}
+
+function closeUpdateModal() {
+    if (updateModal) updateModal.classList.add('hidden');
+}
+
+function showUpdateBanner(state) {
+    if (!updateBanner) return;
+    if (!state || !state.serverBehind) {
+        updateBanner.classList.add('hidden');
+        return;
+    }
+    updateTitle.textContent = `New Update Available: v${state.latestVersion}`;
+    updateNotes.textContent = state.notes || 'A new version of Memora is ready.';
+    applyUpdateBtn.classList.remove('hidden');
+    applyUpdateBtn.disabled = false;
+    applyUpdateBtn.textContent = 'Update Now';
+    if (appUpdateBtn) appUpdateBtn.classList.add('hidden');
+    if (appUpdateLine) appUpdateLine.classList.add('hidden');
+    updateBanner.classList.remove('hidden');
+}
+
+async function fetchJson(path) {
+    const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+    const res = await fetch(`${API_BASE}${path}`, { headers });
+    if (!res.ok) return null;
+    return res.json();
+}
+
+// Ask the phone's server what it is holding. Quiet by default: it only lights the dot.
+async function checkForUpdates(options) {
+    if (updateCheckBusy) return lastUpdateState;
+    updateCheckBusy = true;
+    try {
+        const appInfo = (await fetchJson('/api/app/latest')) || {};
+        const appLatest = appInfo.ok ? String(appInfo.latestVersion || '') : '';
+        const appBehind = Boolean(APP_VERSION) && Boolean(appLatest) && versionIsNewer(appLatest, APP_VERSION);
+        latestApk = appBehind
+            ? {
+                url: appInfo.url || '',
+                fileName: appInfo.fileName || 'Memora.apk',
+                version: appLatest,
+                size: appInfo.size || 0,
+                sha256: appInfo.sha256 || ''
+            }
+            : null;
+
+        const info = (await fetchJson('/api/update/check')) || {};
+        const serverBehind = Boolean(info.hasUpdate) && info.source !== 'apk';
+
+        lastUpdateState = {
+            appBehind,
+            serverBehind,
+            latestVersion: appBehind ? appLatest : String(info.latestVersion || ''),
+            notes: appBehind ? String(appInfo.notes || info.notes || '') : String(info.notes || '')
+        };
+        setUpdateDot(appBehind || serverBehind);
+        showUpdateBanner(lastUpdateState);
+        return lastUpdateState;
+    } catch (err) {
+        return lastUpdateState;
+    } finally {
+        updateCheckBusy = false;
     }
 }
 
-applyUpdateBtn.addEventListener('click', async () => {
+function renderUpdateDialog(state) {
+    if (updateSpinner) updateSpinner.classList.add('hidden');
+    if (state && state.appBehind) {
+        if (updateModalTitle) updateModalTitle.textContent = `فيه تحديث جديد v${state.latestVersion}`;
+        setUpdateStatus(`عندك v${APP_VERSION}، والجديد v${state.latestVersion} على السيرفر.`);
+        if (state.notes && updateModalNotes) {
+            updateModalNotes.textContent = state.notes;
+            updateModalNotes.classList.remove('hidden');
+        }
+        updateAction = 'install';
+        if (updateActionBtn) {
+            updateActionBtn.textContent = 'نزّل وثبّت';
+            updateActionBtn.classList.remove('hidden');
+            updateActionBtn.disabled = false;
+        }
+        return;
+    }
+    if (state && state.serverBehind) {
+        if (updateModalTitle) updateModalTitle.textContent = `تحديث السيرفر v${state.latestVersion}`;
+        setUpdateStatus('ملفات السيرفر فيها إصدار أحدث من اللي شغال.');
+        updateAction = 'server';
+        if (updateActionBtn) {
+            updateActionBtn.textContent = 'حدّث السيرفر';
+            updateActionBtn.classList.remove('hidden');
+            updateActionBtn.disabled = false;
+        }
+        return;
+    }
+    updateAction = 'none';
+    if (updateModalTitle) updateModalTitle.textContent = 'إنت على آخر إصدار';
+    setUpdateStatus(`التطبيق v${APP_VERSION} — مفيش تحديث جديد دلوقتي.`);
+    if (updateActionBtn) updateActionBtn.classList.add('hidden');
+}
+
+async function openUpdateDialog() {
+    openUpdateModal();
+    const state = await checkForUpdates({ showResult: true });
+    renderUpdateDialog(state);
+}
+
+function wireInstallEvents() {
+    if (installEventsWired) return;
+    const installer = nativeInstaller();
+    if (!installer || typeof installer.addListener !== 'function') return;
+    installEventsWired = true;
+    installer.addListener('installState', (data) => {
+        const state = (data && data.state) || '';
+        if (state === 'starting') {
+            showProgressBar(true);
+            setProgress(0);
+            setUpdateStatus('بنجهز التنزيل…');
+        } else if (state === 'downloading') {
+            showProgressBar(true);
+            const percent = Number(data && data.percent);
+            if (Number.isFinite(percent)) {
+                setProgress(percent);
+            } else {
+                const found = /(\d+)\s*%/.exec(String((data && data.message) || ''));
+                if (found) setProgress(Number(found[1]));
+            }
+            setUpdateStatus('بينزّل التحديث…');
+        } else if (state === 'downloaded') {
+            setProgress(100);
+            setUpdateStatus('خلص التنزيل، بفتح المثبّت…');
+        } else if (state === 'opened') {
+            setProgress(100);
+            setUpdateStatus('أندرويد بيسألك تأكيد. دوس تثبيت، والتطبيق هيتقفل ويفتح على النسخة الجديدة.');
+        } else if (state === 'needspermission') {
+            setUpdateStatus('محتاج تسمح لميمورا إنها تثبّت التحديث، وبعدها ارجع واضغط تاني.');
+            updateAction = 'permission';
+            if (updateActionBtn) {
+                updateActionBtn.textContent = 'افتح الإذن';
+                updateActionBtn.classList.remove('hidden');
+                updateActionBtn.disabled = false;
+            }
+        } else if (state === 'error') {
+            setUpdateStatus(String((data && data.message) || 'حصلت مشكلة في التنزيل.'), true);
+            showProgressBar(false);
+            updateAction = 'install';
+            if (updateActionBtn) {
+                updateActionBtn.textContent = 'جرّب تاني';
+                updateActionBtn.classList.remove('hidden');
+                updateActionBtn.disabled = false;
+            }
+        }
+    });
+}
+
+async function startAppInstall() {
+    if (!latestApk) {
+        setUpdateStatus('مفيش ملف تحديث على السيرفر لسه.', true);
+        return;
+    }
+    const installer = nativeInstaller();
+    if (!installer) {
+        setUpdateStatus('التثبيت لازم يحصل من جوه تطبيق أندرويد، مش من المتصفح.', true);
+        return;
+    }
+    const base = (typeof lastGoodBase !== 'undefined' && lastGoodBase) || API_BASE || window.location.origin;
+    const url = /^https?:/i.test(latestApk.url)
+        ? latestApk.url
+        : `${String(base).replace(/\/+$/, '')}${latestApk.url}`;
+
+    wireInstallEvents();
+    showProgressBar(true);
+    setProgress(0);
+    setUpdateStatus('بيبدأ التنزيل…');
+    if (updateActionBtn) {
+        updateActionBtn.classList.add('hidden');
+        updateActionBtn.disabled = true;
+    }
+
+    try {
+        await installer.downloadAndInstall({
+            url,
+            fileName: latestApk.fileName,
+            token: authToken || '',
+            sha256: latestApk.sha256 || ''
+        });
+    } catch (err) {
+        setUpdateStatus(`مش قادر أبدأ التنزيل: ${err.message || err}`, true);
+        if (updateActionBtn) {
+            updateActionBtn.textContent = 'جرّب تاني';
+            updateActionBtn.classList.remove('hidden');
+            updateActionBtn.disabled = false;
+        }
+    }
+}
+
+async function applyServerUpdate() {
     applyUpdateBtn.disabled = true;
     applyUpdateBtn.textContent = 'Updating...';
     try {
         await api('/api/update/apply', { method: 'POST' });
-        updateNotes.textContent = 'Update installed! Reloading...';
+        updateNotes.textContent = 'Server updated. Reloading...';
         setTimeout(() => window.location.reload(), 2200);
     } catch (err) {
         applyUpdateBtn.disabled = false;
         applyUpdateBtn.textContent = 'Update Now';
         showBanner(err.message);
     }
-});
+}
+
+if (updateBtn) {
+    updateBtn.addEventListener('click', openUpdateDialog);
+}
+
+if (updateCloseBtn) {
+    updateCloseBtn.addEventListener('click', closeUpdateModal);
+}
+
+if (updateModal) {
+    updateModal.addEventListener('click', (event) => {
+        if (event.target === updateModal) closeUpdateModal();
+    });
+}
+
+if (updateActionBtn) {
+    updateActionBtn.addEventListener('click', () => {
+        if (updateAction === 'install') return startAppInstall();
+        if (updateAction === 'permission') {
+            const installer = nativeInstaller();
+            if (installer && typeof installer.openInstallSettings === 'function') {
+                installer.openInstallSettings();
+            }
+            return;
+        }
+        if (updateAction === 'server') return applyServerUpdate();
+    });
+}
+
+if (appUpdateBtn) {
+    appUpdateBtn.addEventListener('click', openUpdateDialog);
+}
+
+applyUpdateBtn.addEventListener('click', applyServerUpdate);
 
 async function loadUsbAccessLog() {
     if (!usbLogList || !usbLogSummary) return;
@@ -573,6 +1207,12 @@ async function checkWebState() {
 async function loadAdminOverview() {
     try {
         const data = await api('/api/admin/overview');
+        if (!data || !data.version || !Array.isArray(data.users)) {
+            // An older server can answer without the admin details this panel expects.
+            systemVersionBadge.textContent = 'v?';
+            adminStats.textContent = 'This server answered but did not report admin details. It is probably an older server; see the server check below.';
+            return;
+        }
         systemVersionBadge.textContent = `v${data.version.version}`;
         adminStats.textContent = `Users: ${data.users.length} | Tasks: ${data.tasks.length} | WhatsApp: ${data.whatsapp.status} | Telegram: ${data.telegramEnabled ? 'active' : 'off'}`;
         G(`at-count`).textContent = `Goes to ` + data.users.length + ` account(s): ` + data.users.map((u) => u.username || u.email).join(`, `);
@@ -593,7 +1233,15 @@ async function loadAdminOverview() {
             row.className = 'admin-user-row';
 
             const info = document.createElement('span');
-            info.textContent = `${u.username} (${u.email}) [${u.role}]`;
+            info.textContent = `${u.username} (${u.email})`;
+            if (u.role === 'admin') {
+                const roleBadge = document.createElement('span');
+                roleBadge.className = 'admin-badge';
+                roleBadge.textContent = 'admin';
+                info.append(' ', roleBadge);
+            } else {
+                info.append(' [user]');
+            }
             row.append(info);
 
             const btns = document.createElement('div');
@@ -605,11 +1253,16 @@ async function loadAdminOverview() {
                 roleBtn.className = 'btn-secondary';
                 roleBtn.textContent = u.role === 'admin' ? 'Set User' : 'Make Admin';
                 roleBtn.addEventListener('click', async () => {
-                    await api(`/api/admin/users/${u.id}`, {
-                        method: 'PATCH',
-                        body: JSON.stringify({ role: u.role === 'admin' ? 'user' : 'admin' })
-                    });
-                    loadAdminOverview();
+                    try {
+                        await api(`/api/admin/users/${u.id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ role: u.role === 'admin' ? 'user' : 'admin' })
+                        });
+                        loadAdminOverview();
+                    } catch (err) {
+                        // A rejected role change used to look like nothing happened at all.
+                        showBanner(err.message);
+                    }
                 });
 
                 const del = document.createElement('button');
@@ -647,6 +1300,7 @@ document.getElementById('tool-save-servers').addEventListener('click', async () 
         body: JSON.stringify({ BACKUP_URL: backup, PORT: port })
     });
     showBanner('Server URLs & Port updated!');
+    setTimeout(() => window.location.reload(), 800);
 });
 
 document.getElementById('tool-save-toggles').addEventListener('click', async () => {
@@ -714,6 +1368,44 @@ G(`at-go`).addEventListener(`click`, async () => {
     b.disabled = false; b.textContent = `Add task to every account`;
 });
 
+const N = document.createElement('div');
+N.className = 'tool-box';
+N.innerHTML = '<h3>6. Notifications</h3><p id="nt-state"></p><button type="button" id="nt-test" class="btn-primary">Send a test notification</button><p id="nt-res"></p>';
+document.querySelector('.tools-grid').append(N);
+(function () {
+    const ntState = document.getElementById('nt-state');
+    const ntRes = document.getElementById('nt-res');
+    const ntBtn = document.getElementById('nt-test');
+
+    function paintNotifState() {
+        if (!('Notification' in window)) {
+            ntState.textContent = 'This device has no notification support.';
+            return;
+        }
+        ntState.textContent = 'Permission: ' + Notification.permission;
+    }
+
+    paintNotifState();
+
+    ntBtn.addEventListener('click', async () => {
+        ntRes.textContent = '';
+        try {
+            if (!('Notification' in window)) throw new Error('Notifications are not available on this device');
+            if (Notification.permission !== 'granted') {
+                const answer = await Notification.requestPermission();
+                paintNotifState();
+                if (answer !== 'granted') throw new Error('Permission is ' + answer + '. Allow notifications for Memora in Android settings.');
+            }
+            new Notification('Memora - Test notification', {
+                body: 'If you can read this in the phone tray, location alerts will arrive the same way.'
+            });
+            ntRes.textContent = 'Sent. Check the phone notification tray.';
+        } catch (err) {
+            ntRes.textContent = err.message;
+        }
+    });
+})();
+
 document.getElementById('tool-sync-now').addEventListener('click', async () => {
     const res = await api('/api/admin/sync-now', { method: 'POST' });
     showBanner(`DB synced to backup (${res.backupUrl})`);
@@ -739,12 +1431,19 @@ document.getElementById('tool-restart-srv').addEventListener('click', async () =
 if (adminToggleBtn) adminToggleBtn.addEventListener('click', () => {
     const willOpen = adminPanel.classList.contains('hidden');
     adminPanel.classList.toggle('hidden');
-    if (willOpen) loadAdminOverview();
+    if (willOpen) {
+        loadAdminOverview();
+        runServerCheck();
+    }
 });
+
+const serverCheckBtn = document.getElementById('server-check-btn');
+if (serverCheckBtn) serverCheckBtn.addEventListener('click', runServerCheck);
 
 authForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     authError.classList.add('hidden');
+    authRetryRow.classList.add('hidden');
     setAuthLoading(true);
 
     try {
@@ -778,6 +1477,7 @@ authForm.addEventListener('submit', async (e) => {
 
         authToken = data.token;
         localStorage.setItem(TOKEN_KEY, authToken);
+        markSignedIn();
         authForm.reset();
 
         showLoadingView();
@@ -790,8 +1490,10 @@ authForm.addEventListener('submit', async (e) => {
         updateNotificationUI();
         requestPermissions();
     } catch (err) {
+        showAuthView();
         authError.textContent = err.message;
         authError.classList.remove('hidden');
+        authRetryRow.classList.remove('hidden');
     } finally {
         setAuthLoading(false);
     }
@@ -800,6 +1502,7 @@ authForm.addEventListener('submit', async (e) => {
 otpForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     otpError.classList.add('hidden');
+    otpRetryRow.classList.add('hidden');
 
     const code = authOtp.value.trim();
     if (!code) return;
@@ -812,6 +1515,7 @@ otpForm.addEventListener('submit', async (e) => {
 
         authToken = data.token;
         localStorage.setItem(TOKEN_KEY, authToken);
+        markSignedIn();
         authForm.reset();
         otpForm.reset();
         otpForm.classList.add('hidden');
@@ -827,9 +1531,24 @@ otpForm.addEventListener('submit', async (e) => {
         updateNotificationUI();
         requestPermissions();
     } catch (err) {
+        showAuthView();
+        otpForm.classList.remove('hidden');
+        authForm.classList.add('hidden');
         otpError.textContent = err.message;
         otpError.classList.remove('hidden');
+        otpRetryRow.classList.remove('hidden');
     }
+});
+
+// One tap to try the same request again after a timeout or an unreachable server.
+authRetryBtn.addEventListener('click', () => {
+    authRetryRow.classList.add('hidden');
+    authForm.requestSubmit();
+});
+
+otpRetryBtn.addEventListener('click', () => {
+    otpRetryRow.classList.add('hidden');
+    otpForm.requestSubmit();
 });
 
 backAuthBtn.addEventListener('click', () => {
@@ -839,11 +1558,22 @@ backAuthBtn.addEventListener('click', () => {
 });
 
 signoutBtn.addEventListener('click', async () => {
+    if (guestMode) {
+        guestMode = false;
+        tasks = [];
+        renderTasks();
+        if (signoutBtn) signoutBtn.textContent = 'Sign Out';
+        showAuthView();
+        return;
+    }
+
     try {
         await api('/api/auth/signout', { method: 'POST' });
     } catch {
         // Ignore network errors during signout
     }
+    // Signing out on purpose: do not walk straight back in through the address binding.
+    localStorage.setItem(SIGNED_OUT_KEY, '1');
 
     authToken = '';
     localStorage.removeItem(TOKEN_KEY);
@@ -873,9 +1603,42 @@ function getDistance(lat1, lng1, lat2, lng2) {
     return Math.round(R * c);
 }
 
-function showBanner(text) {
-    alertBox.textContent = text;
+function showBanner(text, onRetry, isError) {
+    alertBox.innerHTML = '';
+    alertBox.classList.toggle('alert-error', !!isError);
+    const msg = document.createElement('span');
+    msg.className = 'alert-text';
+    // One line per sentence, each with its own direction, so Arabic and Latin text do not mix.
+    String(text).split('\n').forEach((line) => {
+        const part = document.createElement('span');
+        part.className = 'alert-text-line';
+        part.dir = 'auto';
+        part.textContent = line;
+        msg.append(part);
+    });
+    alertBox.append(msg);
+    if (typeof onRetry === 'function') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-secondary alert-retry';
+        btn.textContent = 'Retry';
+        btn.addEventListener('click', () => {
+            alertBox.classList.add('hidden');
+            onRetry();
+        });
+        alertBox.append(btn);
+    }
     alertBox.classList.remove('hidden');
+}
+
+// Shown whenever a server call could not be reached at all. Retry re-syncs the queue and
+// reloads the task list, so the app recovers the moment the server is back.
+function showServerDownBanner() {
+    showBanner(serverUnreachableMessage(), () => {
+        flushQueue()
+            .then(() => loadTasks())
+            .catch((err) => showBanner(err.message, null, true));
+    }, true);
 }
 
 function sendReminder(task, distance) {
@@ -991,9 +1754,19 @@ async function requestPermissions() {
 }
 
 async function loadTasks() {
-    const data = await api('/api/tasks');
-    tasks = data.tasks;
-    renderTasks();
+    try {
+        const data = await api('/api/tasks');
+        tasks = Array.isArray(data.tasks) ? data.tasks : [];
+        renderTasks();
+        if (data && data.__offline) showServerDownBanner();
+        return tasks;
+    } catch (err) {
+        if (err && err.offline) {
+            showServerDownBanner();
+            return tasks;
+        }
+        throw err;
+    }
 }
 
 function updateStats() {
@@ -1001,10 +1774,24 @@ function updateStats() {
     const done = tasks.filter((t) => t.done).length;
     const now = Date.now();
     const overdue = tasks.filter((t) => !t.done && t.dueAt && Date.parse(t.dueAt) < now).length;
+    const percent = total ? Math.round((done / total) * 100) : 0;
     activeCount.textContent = total - done;
     overdueCount.textContent = overdue;
-    percentCount.textContent = total ? `${Math.round((done / total) * 100)}%` : '0%';
+    percentCount.textContent = total ? `${percent}%` : '0%';
+    if (statsProgressFill) statsProgressFill.style.width = `${percent}%`;
 }
+
+// "بعد ساعتين" / "متأخر 3 ساعات" reads better on a card than a raw date.
+function relativeDue(dueMs) {
+    const diff = dueMs - Date.now();
+    const mins = Math.max(1, Math.round(Math.abs(diff) / 60000));
+    const hours = Math.round(mins / 60);
+    const days = Math.round(hours / 24);
+    const amount = mins < 60 ? `${mins} دقيقة` : (hours < 24 ? `${hours} ساعة` : `${days} يوم`);
+    return diff >= 0 ? `بعد ${amount}` : `متأخر ${amount}`;
+}
+
+let justAddedTaskId = null;
 
 function renderTasks() {
     taskList.innerHTML = '';
@@ -1022,16 +1809,46 @@ function renderTasks() {
     if (filtered.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'empty-state';
-        empty.textContent = 'No tasks here yet. Click Add New Task to create one!';
+
+        const icon = document.createElement('div');
+        icon.className = 'empty-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.6"/></svg>';
+
+        const heading = document.createElement('h3');
+        heading.dir = 'auto';
+        heading.textContent = 'مفيش مهام لسه';
+
+        const line = document.createElement('p');
+        line.dir = 'auto';
+        line.textContent = 'ضيف مهمة، وحدد مكانها من الخريطة، وهنفكرك لما تقرب منه.';
+
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'btn-primary';
+        addBtn.dir = 'auto';
+        addBtn.textContent = '+ إضافة مهمة';
+        addBtn.addEventListener('click', () => {
+            const form = document.getElementById('task-form');
+            if (form) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            titleInput.focus();
+        });
+
+        empty.append(icon, heading, line, addBtn);
         taskList.append(empty);
     } else {
         filtered.forEach((task) => {
             const card = document.createElement('article');
             card.className = 'card';
             if (task.done) card.classList.add('completed');
+            if (justAddedTaskId !== null && String(task.id) === String(justAddedTaskId)) {
+                card.classList.add('just-added');
+                justAddedTaskId = null;
+            }
 
             let distanceText = '';
             let isNear = false;
+            const limit = task.radius || 200;
 
             if (task.lat !== null && task.lng !== null) {
                 if (userCoords) {
@@ -1041,11 +1858,12 @@ function renderTasks() {
                         task.lat,
                         task.lng
                     );
-                    const limit = task.radius || 200;
                     isNear = dist <= limit && !task.done;
-                    distanceText = `${dist}m away (radius: ${limit}m)`;
+                    distanceText = isNear
+                        ? `إنت قريب من المكان (${dist} متر) · هنفكرك في حدود ${limit} متر`
+                        : `هنفكرك لما تقرب من المكان في حدود ${limit} متر · إنت على ${dist} متر`;
                 } else {
-                    distanceText = 'Enable location to measure distance';
+                    distanceText = `هنفكرك لما تقرب من المكان في حدود ${limit} متر`;
                 }
             }
 
@@ -1056,7 +1874,14 @@ function renderTasks() {
 
             const tag = document.createElement('span');
             tag.className = 'tag';
-            tag.textContent = task.placeName ? `📍 ${task.placeName}` : 'Task';
+            if (task.placeName) {
+                tag.innerHTML = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>';
+                const placeLabel = document.createElement('span');
+                placeLabel.textContent = task.placeName;
+                tag.append(placeLabel);
+            } else {
+                tag.textContent = 'مهمة';
+            }
 
             const actions = document.createElement('div');
             actions.className = 'card-actions';
@@ -1102,7 +1927,8 @@ function renderTasks() {
             title.textContent = task.title;
 
             const note = document.createElement('p');
-            note.textContent = task.note || 'No extra notes';
+            note.textContent = task.note || '';
+            if (!task.note) note.classList.add('hidden');
             if (task.fromAdmin && task.note) {
                 const ns = document.createElement("span");
                 ns.style.color = "#c7b8ff";
@@ -1115,18 +1941,42 @@ function renderTasks() {
             card.append(top, title, note);
 
             if (task.dueAt) {
-                const due = document.createElement('div');
-                due.className = 'due-meta';
                 const dueMs = Date.parse(task.dueAt);
-                if (!task.done && dueMs < Date.now()) due.classList.add('overdue');
-                due.textContent = `Due: ${new Date(dueMs).toLocaleString()}`;
-                card.append(due);
+                if (Number.isFinite(dueMs)) {
+                    const due = document.createElement('div');
+                    due.className = 'due-meta';
+                    due.dir = 'auto';
+                    if (!task.done && dueMs < Date.now()) due.classList.add('overdue');
+
+                    const chip = document.createElement('span');
+                    chip.className = 'due-chip';
+                    chip.textContent = task.done ? 'خلصت' : relativeDue(dueMs);
+
+                    const when = document.createElement('span');
+                    when.className = 'due-when';
+                    when.textContent = new Date(dueMs).toLocaleString(undefined, {
+                        day: 'numeric',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit'
+                    });
+
+                    due.append(chip, when);
+                    card.append(due);
+                }
             }
 
             if (task.lat !== null && task.lng !== null) {
                 const meta = document.createElement('div');
                 meta.className = 'location-meta';
-                meta.textContent = distanceText;
+                const bell = document.createElement('span');
+                bell.className = 'remind-bell';
+                bell.setAttribute('aria-hidden', 'true');
+                bell.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>';
+                const line = document.createElement('span');
+                line.dir = 'auto';
+                line.textContent = distanceText;
+                meta.append(bell, line);
                 card.append(meta);
             }
 
@@ -1164,16 +2014,34 @@ taskForm.addEventListener('submit', async (e) => {
         });
 
         tasks.unshift(data.task);
+        justAddedTaskId = data.task && data.task.id;
         taskForm.reset();
         radiusInput.value = 200;
+        updateRadiusHint();
         titleInput.focus();
+
+        if (data && data.__offline) showServerDownBanner();
 
         checkNearbyTasks();
         renderTasks();
     } catch (err) {
+        if (err && err.offline) {
+            showServerDownBanner();
+            return;
+        }
         showBanner(err.message);
     }
 });
+
+if (moreOptionsBtn && moreOptions) {
+    moreOptionsBtn.addEventListener('click', () => {
+        const open = !moreOptions.classList.toggle('hidden');
+        moreOptionsBtn.classList.toggle('open', open);
+        moreOptionsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        const label = moreOptionsBtn.querySelector('span');
+        if (label) label.textContent = open ? 'خيارات أقل' : 'خيارات أكتر';
+    });
+}
 
 useMyLocBtn.addEventListener('click', () => {
     if (!('geolocation' in navigator)) {
@@ -1198,6 +2066,301 @@ useMyLocBtn.addEventListener('click', () => {
         { enableHighAccuracy: true }
     );
 });
+
+// ---------------------------------------------------------------------------
+// Map picker: OpenStreetMap tiles drawn by Leaflet, both bundled inside the app.
+// No API key, no Google account, nothing to configure.
+// ---------------------------------------------------------------------------
+// The reminder idea in one plain sentence, kept in step with the radius field.
+const radiusHint = document.getElementById('radius-hint');
+
+function updateRadiusHint() {
+    if (!radiusHint) return;
+    const meters = parseInt(radiusInput.value, 10);
+    const shown = Number.isFinite(meters) && meters > 0 ? meters : 200;
+    radiusHint.innerHTML = 'هنفكرك لما تقرب من المكان في حدود <b>' + shown + '</b> متر';
+}
+
+if (radiusInput) {
+    radiusInput.addEventListener('input', updateRadiusHint);
+    updateRadiusHint();
+}
+
+const mapModal = document.getElementById('map-modal');
+const mapCanvas = document.getElementById('map-canvas');
+const mapStatus = document.getElementById('map-status');
+const mapConfirmBtn = document.getElementById('map-confirm');
+const mapCancelBtn = document.getElementById('map-cancel');
+const pickOnMapBtn = document.getElementById('pick-on-map-btn');
+const mapLocateBtn = document.getElementById('map-locate');
+
+let pickMap = null;
+let pickMarker = null;
+let posMarker = null;
+let posCircle = null;
+let posWatchId = null;
+let followMe = false;   // the map keeps him centred until he pans, zooms or drops a pin
+let programmaticUntil = 0;   // ignore the map events our own recentre causes
+
+function pickerStart() {
+    const lat = Number(latInput.value);
+    const lng = Number(lngInput.value);
+    if (latInput.value.trim() && lngInput.value.trim() && Number.isFinite(lat) && Number.isFinite(lng)) return [lat, lng];
+    if (userCoords) return [userCoords.latitude, userCoords.longitude];
+    return [30.0444, 31.2357];
+}
+
+// His own position, drawn Google-Maps style: a blue dot with a translucent accuracy circle.
+// It keeps moving while the sheet is open and is never the pin that gets confirmed.
+function updatePositionLayer(pos) {
+    if (!pickMap) return;
+    const lat = pos.coords.latitude;
+    const lng = pos.coords.longitude;
+    const accuracy = Math.max(5, Number(pos.coords.accuracy) || 25);
+
+    if (!posMarker) {
+        posCircle = L.circle([lat, lng], {
+            radius: accuracy,
+            color: '#1a73e8',
+            weight: 1,
+            opacity: 0.4,
+            fillColor: '#1a73e8',
+            fillOpacity: 0.15,
+            interactive: false
+        }).addTo(pickMap);
+
+        posMarker = L.circleMarker([lat, lng], {
+            radius: 7,
+            color: '#ffffff',
+            weight: 3,
+            opacity: 1,
+            fillColor: '#1a73e8',
+            fillOpacity: 1,
+            interactive: false
+        }).addTo(pickMap);
+    } else {
+        posMarker.setLatLng([lat, lng]);
+        posCircle.setLatLng([lat, lng]).setRadius(accuracy);
+    }
+
+    // Like Google Maps: while he has not moved the map himself, it follows him.
+    if (followMe) {
+        programmaticUntil = Date.now() + 900;
+        pickMap.panTo([lat, lng], { animate: true, duration: 0.25 });
+    }
+}
+
+function startPositionWatch() {
+    if (!('geolocation' in navigator) || posWatchId !== null) return;
+    posWatchId = navigator.geolocation.watchPosition(
+        (pos) => {
+            userCoords = pos.coords;
+            updatePositionLayer(pos);
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
+    );
+}
+
+function stopPositionWatch() {
+    if (posWatchId !== null) {
+        navigator.geolocation.clearWatch(posWatchId);
+        posWatchId = null;
+    }
+}
+
+function placePick(lat, lng) {
+    if (!pickMap) return;
+    if (!pickMarker) {
+        pickMarker = L.marker([lat, lng], { draggable: true }).addTo(pickMap);
+        pickMarker.on('dragend', () => {
+            const p = pickMarker.getLatLng();
+            mapStatus.textContent = 'الدبوس عند ' + p.lat.toFixed(5) + ', ' + p.lng.toFixed(5);
+        });
+    } else {
+        pickMarker.setLatLng([lat, lng]);
+    }
+    mapStatus.textContent = 'الدبوس عند ' + lat.toFixed(5) + ', ' + lng.toFixed(5);
+}
+
+// True while the place name came from the picker itself, so it can be refreshed when the
+// pin moves. Typing in the field takes it over and the app stops rewriting it.
+let placeNameAuto = false;
+placeInput.addEventListener('input', () => {
+    placeNameAuto = false;
+});
+
+function getCurrentPositionOnce(timeoutMs) {
+    return new Promise((resolve, reject) => {
+        if (!('geolocation' in navigator)) {
+            reject(new Error('Geolocation is not supported'));
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            timeout: timeoutMs || 8000,
+            maximumAge: 30000
+        });
+    });
+}
+
+function openMapPicker() {
+    if (!window.L) {
+        showBanner('The map could not load in this app build');
+        return;
+    }
+
+    const hasTypedCoords = latInput.value.trim() !== '' && lngInput.value.trim() !== '';
+    const start = pickerStart();
+    mapModal.classList.remove('hidden');
+
+    if (!pickMap) {
+        pickMap = L.map(mapCanvas).setView(start, hasTypedCoords ? 14 : 16);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(pickMap);
+        pickMap.on('click', (e) => {
+            followMe = false;
+            placePick(e.latlng.lat, e.latlng.lng);
+        });
+        // Panning or zooming by hand stops the follow; our own recentre does not.
+        const handsOff = () => { if (Date.now() > programmaticUntil) followMe = false; };
+        pickMap.on('dragstart', handsOff);
+        pickMap.on('zoomstart', handsOff);
+    } else {
+        pickMap.setView(start, hasTypedCoords ? 14 : 16);
+    }
+
+    if (hasTypedCoords) {
+        followMe = false;
+        placePick(Number(latInput.value), Number(lngInput.value));
+    } else {
+        if (pickMarker) {
+            pickMarker.remove();
+            pickMarker = null;
+        }
+        followMe = true;
+        mapStatus.textContent = 'بجيب مكانك...';
+        centerOnCurrentPosition();
+    }
+
+    startPositionWatch();
+
+    // Leaflet measures its container, so it needs one resize after the modal becomes visible.
+    setTimeout(() => pickMap.invalidateSize(), 80);
+}
+
+// Opens on the phone's own position with the pin already on it. When the fix is not
+// available the map simply stays where it was and says so, with no error dialog.
+async function centerOnCurrentPosition() {
+    try {
+        const pos = await getCurrentPositionOnce(8000);
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        userCoords = pos.coords;
+        if (!pickMap || mapModal.classList.contains('hidden')) return;
+
+        programmaticUntil = Date.now() + 900;
+        pickMap.setView([lat, lng], 17);
+        placePick(lat, lng);
+        followMe = true;   // our own zoom must not switch the follow off
+        mapStatus.textContent = 'الدبوس على مكانك. اسحبه لو عايز تظبطه.';
+
+        const name = await lookupPlaceName(lat, lng);
+        if (!placeInput.value.trim() || placeNameAuto) {
+            placeInput.value = name || (lat.toFixed(5) + ', ' + lng.toFixed(5));
+            placeNameAuto = true;
+        }
+    } catch (err) {
+        mapStatus.textContent = 'الموقع مش متاح';
+    }
+}
+
+// The map's own "my location" button, Google-Maps style: recentre on him and redraw the
+// blue dot. It does not touch the pin, which stays where he put it.
+async function locateMe() {
+    if (!pickMap) return;
+    if (mapLocateBtn) mapLocateBtn.classList.add('busy');
+    try {
+        const pos = await getCurrentPositionOnce(8000);
+        userCoords = pos.coords;
+        updatePositionLayer(pos);
+        programmaticUntil = Date.now() + 900;
+        pickMap.setView(
+            [pos.coords.latitude, pos.coords.longitude],
+            Math.max(pickMap.getZoom(), 16)
+        );
+        followMe = true;
+        if (mapStatus.textContent === 'الموقع مش متاح') {
+            mapStatus.textContent = 'دوس على الخريطة تحط الدبوس، واسحبه لو عايز تظبطه.';
+        }
+    } catch (err) {
+        mapStatus.textContent = 'الموقع مش متاح';
+    } finally {
+        if (mapLocateBtn) mapLocateBtn.classList.remove('busy');
+    }
+}
+
+function closeMapPicker() {
+    mapModal.classList.add('hidden');
+    stopPositionWatch();
+}
+
+async function lookupPlaceName(lat, lng) {
+    try {
+        const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&lat=' + lat.toFixed(6) + '&lon=' + lng.toFixed(6);
+        const res = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (!res.ok) return '';
+        const data = await res.json();
+        const a = (data && data.address) || {};
+        const first = data.name || a.amenity || a.building || a.road || a.neighbourhood || a.suburb || a.city || a.town || a.village || '';
+        const second = a.suburb || a.neighbourhood || a.city || a.town || a.village || a.state || '';
+        if (first && second && first !== second) return first + ', ' + second;
+        return first || second || '';
+    } catch (err) {
+        return '';
+    }
+}
+
+if (pickOnMapBtn) {
+    pickOnMapBtn.addEventListener('click', openMapPicker);
+}
+if (mapLocateBtn) {
+    mapLocateBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        locateMe();
+    });
+}
+
+if (mapCancelBtn) {
+    mapCancelBtn.addEventListener('click', closeMapPicker);
+}
+if (mapConfirmBtn) {
+    mapConfirmBtn.addEventListener('click', async () => {
+        if (!pickMarker) {
+            mapStatus.textContent = 'دوس على الخريطة الأول تحط الدبوس.';
+            return;
+        }
+
+        const p = pickMarker.getLatLng();
+        latInput.value = p.lat.toFixed(6);
+        lngInput.value = p.lng.toFixed(6);
+
+        if (!placeInput.value.trim() || placeNameAuto) {
+            mapConfirmBtn.disabled = true;
+            mapStatus.textContent = 'بدور على اسم المكان...';
+            const name = await lookupPlaceName(p.lat, p.lng);
+            placeInput.value = name || (p.lat.toFixed(5) + ', ' + p.lng.toFixed(5));
+            placeNameAuto = false;
+            mapConfirmBtn.disabled = false;
+        }
+
+        closeMapPicker();
+        showBanner('Location set: ' + latInput.value + ', ' + lngInput.value);
+    });
+}
 
 enablePermsBtn.addEventListener('click', requestPermissions);
 
@@ -1332,29 +2495,60 @@ setInterval(() => {
 
 async function init() {
     checkForUpdates();
+    setInterval(() => {
+        if (document.hidden) return;
+        checkForUpdates();
+    }, UPDATE_RECHECK_MS);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) checkForUpdates();
+    });
+    window.addEventListener('focus', () => checkForUpdates());
     checkWebState();
     setInterval(checkWebState, 60000);
     if (webClosedRetry) webClosedRetry.addEventListener('click', () => checkWebState());
     if (usbLogRefresh) usbLogRefresh.addEventListener('click', () => loadUsbAccessLog());
 
-    if (!authToken) {
-        showAuthView();
-        return;
+    // 1. A stored session wins.
+    if (authToken) {
+        showLoadingView();
+        try {
+            const data = await api('/api/auth/me');
+            await loadTasks();
+            showAppView(data.user);
+            updateNotificationUI();
+            requestPermissions();
+            return;
+        } catch {
+            authToken = '';
+            localStorage.removeItem(TOKEN_KEY);
+        }
     }
 
-    showLoadingView();
-
-    try {
-        const data = await api('/api/auth/me');
-        await loadTasks();
-        showAppView(data.user);
-        updateNotificationUI();
-        requestPermissions();
-    } catch {
-        authToken = '';
-        localStorage.removeItem(TOKEN_KEY);
-        showAuthView();
+    // 2. No session: if this phone is bound to an account, go straight in.
+    if (localStorage.getItem(SIGNED_OUT_KEY) !== '1') {
+        showLoadingView();
+        try {
+            const auto = await api('/api/auth/auto', { method: 'POST' });
+            if (auto && auto.token) {
+                authToken = auto.token;
+                localStorage.setItem(TOKEN_KEY, authToken);
+                await loadTasks();
+                showAppView(auto.user);
+                updateNotificationUI();
+                requestPermissions();
+                return;
+            }
+        } catch {
+            // Not bound, or the server is unreachable: fall through to the entry screen.
+        }
     }
+
+    // 3. Ask: guest, or sign in.
+    showAuthView();
+}
+
+if (guestBtn) {
+    guestBtn.addEventListener('click', continueAsGuest);
 }
 
 init();

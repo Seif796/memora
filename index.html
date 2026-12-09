@@ -4,11 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Memora</title>
-    <link rel="canonical" href="https://seif796.github.io/memora/">
     <link rel="icon" type="image/png" href="favicon.png">
     <link rel="apple-touch-icon" href="favicon.png">
     <link rel="manifest" href="manifest.json">
-    <link rel="stylesheet" href="index.css?v=9">
+    <script>window.MEMORA_APP_VERSION = "";</script>
+    <link rel="stylesheet" href="index.css?v=16">
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 </head>
 <body>
     <div id="web-closed-screen" class="web-closed hidden">
@@ -22,20 +23,35 @@
             <div class="update-text">
                 <strong id="update-title">New Update Available</strong>
                 <p id="update-notes"></p>
+                <p id="app-update-line" class="update-app-line hidden"></p>
             </div>
-            <button type="button" id="apply-update-btn" class="btn-primary">Update Now</button>
+            <div class="update-actions">
+                <button type="button" id="apply-update-btn" class="btn-primary">Update Now</button>
+                <button type="button" id="app-update-btn" class="btn-secondary hidden">Download &amp; install</button>
+            </div>
         </div>
 
         <header class="header">
             <div class="brand">
-                <span class="badge">Memora</span>
-                <h1>Memora Tasks</h1>
-                <p class="subtitle">Location-based tasks that remind you when you get close</p>
+                <img id="brand-logo" class="brand-logo" src="logo.png" alt="Memora logo" width="64" height="64" onerror="this.classList.add('hidden')">
+                <div class="brand-text">
+                    <div class="brand-tags">
+                        <span class="badge">Memora</span>
+                        <span id="app-version-chip" class="version-chip">v2.5.1</span>
+                        <button type="button" id="update-btn" class="update-btn" title="دور على تحديث" aria-label="دور على تحديث">
+                            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11"/><path d="M7.5 10.2 12 14.7l4.5-4.5"/><path d="M4 18.5h16"/></svg>
+                            <span>تحديث</span>
+                            <i id="update-dot" class="update-dot hidden" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    <h1>Memora Tasks</h1>
+                    <p class="subtitle">Location-based tasks that remind you when you get close</p>
+                </div>
             </div>
 
             <div id="user-bar" class="user-bar hidden">
                 <span id="user-greeting" class="user-name"></span>
-                <a id="google-link" class="btn-secondary link-btn" href="https://calendar.google.com" target="_blank" rel="noopener noreferrer">Google</a>
+                <button type="button" id="admin-toggle-btn" class="btn-secondary hidden">Admin</button>
                 <button type="button" id="theme-btn" class="btn-secondary" title="Dark / Light">Light</button>
                 <button type="button" id="signout-btn" class="btn-secondary">Sign Out</button>
             </div>
@@ -43,6 +59,12 @@
 
         <!-- Auth View (Log In / Sign Up) -->
         <section id="auth-view" class="auth-card card-surface">
+            <div class="auth-guest">
+                <p class="auth-guest-text" id="auth-guest-text">Sign in to load your tasks. Or look around as a guest, with tasks kept only on this phone.</p>
+                <button type="button" id="guest-btn" class="btn-primary">Continue as guest</button>
+                <p class="auth-or"><span>or sign in</span></p>
+            </div>
+
             <div class="auth-tabs">
                 <button type="button" class="auth-tab active" data-mode="login">Log In</button>
                 <button type="button" class="auth-tab" data-mode="signup">Sign Up</button>
@@ -84,7 +106,10 @@
                     autocomplete="current-password"
                     required
                 >
-                <p id="auth-error" class="auth-error hidden"></p>
+                <p id="auth-error" class="auth-error hidden" dir="auto"></p>
+                <div id="auth-retry-row" class="auth-retry hidden">
+                    <button type="button" id="auth-retry-btn" class="btn-secondary">Retry</button>
+                </div>
                 <button type="submit" id="auth-submit-btn" class="btn-primary">
                     <span class="btn-label">Log In</span>
                     <span class="spinner hidden" aria-hidden="true"></span>
@@ -104,7 +129,10 @@
                     autocomplete="one-time-code"
                     required
                 >
-                <p id="otp-error" class="auth-error hidden"></p>
+                <p id="otp-error" class="auth-error hidden" dir="auto"></p>
+                <div id="otp-retry-row" class="auth-retry hidden">
+                    <button type="button" id="otp-retry-btn" class="btn-secondary">Retry</button>
+                </div>
                 <button type="submit" id="verify-otp-btn" class="btn-primary">Verify & Enter</button>
                 <button type="button" id="back-auth-btn" class="btn-secondary">Back</button>
             </form>
@@ -139,6 +167,7 @@
                     <span id="percent-count">0%</span>
                     <small>Done rate</small>
                 </div>
+                <div class="stats-progress" aria-hidden="true"><span id="stats-progress-fill"></span></div>
             </section>
 
             <section class="permissions-bar card-surface">
@@ -163,15 +192,10 @@
                         <input
                             id="task-title"
                             type="text"
-                            placeholder="Task title..."
+                            placeholder="اسم المهمة"
+                            dir="auto"
                             autocomplete="off"
                             required
-                        >
-                        <input
-                            id="task-note"
-                            type="text"
-                            placeholder="Notes or details (optional)..."
-                            autocomplete="off"
                         >
                     </div>
 
@@ -179,40 +203,51 @@
                         <input
                             id="place-name"
                             type="text"
-                            placeholder="Place name (e.g. Office, University)"
+                            placeholder="المكان (مثلاً: الشغل أو البيت)"
+                            dir="auto"
                             autocomplete="off"
                         >
-                        <input
-                            id="task-lat"
-                            type="number"
-                            step="any"
-                            placeholder="Latitude"
-                        >
-                        <input
-                            id="task-lng"
-                            type="number"
-                            step="any"
-                            placeholder="Longitude"
-                        >
-                        <input
-                            id="task-radius"
-                            type="number"
-                            min="20"
-                            value="200"
-                            placeholder="Radius (m)"
-                            title="Alert radius in meters"
-                        >
+                        <button type="button" id="pick-on-map-btn" class="btn-secondary map-btn" title="اختار المكان من الخريطة">
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+                            <span>الخريطة</span>
+                        </button>
                     </div>
 
-                    <div class="form-row">
-                        <input id="task-due" type="datetime-local" title="Remind me at (optional)">
+                    <p id="radius-hint" class="radius-hint" dir="auto">هنفكرك لما تقرب من المكان في حدود <b>200</b> متر</p>
+
+                    <button type="button" id="more-options-btn" class="more-options-btn" aria-expanded="false" aria-controls="more-options">
+                        <span>خيارات أكتر</span>
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
+
+                    <div id="more-options" class="form-more hidden">
+                        <div class="form-row">
+                            <input
+                                id="task-note"
+                                type="text"
+                                placeholder="تفاصيل (اختياري)"
+                                dir="auto"
+                                autocomplete="off"
+                            >
+                        </div>
+
+                        <div class="form-row location-row coords-row">
+                            <input id="task-lat" type="number" step="any" placeholder="خط العرض" title="Latitude">
+                            <input id="task-lng" type="number" step="any" placeholder="خط الطول" title="Longitude">
+                            <input id="task-radius" type="number" min="20" value="200" placeholder="النطاق (متر)" title="Alert radius in meters">
+                        </div>
+
+                        <div class="form-row">
+                            <input id="task-due" type="datetime-local" title="ميعاد التذكير (اختياري)">
+                        </div>
                     </div>
 
                     <div class="form-actions">
                         <button type="button" id="use-my-loc-btn" class="btn-secondary">
-                            Use My Current Location
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"></circle><circle cx="12" cy="12" r="7.2"></circle><path d="M12 1.8v3M12 19.2v3M1.8 12h3M19.2 12h3"></path></svg>
+                            <span>مكاني الحالي</span>
                         </button>
-                        <button type="submit" class="btn-primary">+ Add New Task</button>
+                        <button type="submit" class="btn-primary">ضيف المهمة</button>
                     </div>
                 </form>
             </section>
@@ -235,7 +270,12 @@
             <section id="admin-panel" class="admin-panel card-surface hidden">
                 <div class="admin-header">
                     <h2>Admin Control Center (12 Tools)</h2>
-                    <span id="system-version-badge" class="tag">v1.4.0</span>
+                    <span id="system-version-badge" class="tag">v2.4.0</span>
+                </div>
+                <p id="server-indicator" class="server-indicator"><span class="dot"></span><span id="server-indicator-text">Checking server...</span></p>
+                <div class="server-check">
+                    <button type="button" id="server-check-btn" class="btn-secondary">Run server check</button>
+                    <pre id="server-check-result" class="server-check-result">Not run yet.</pre>
                 </div>
                 <div class="admin-stats" id="admin-stats"></div>
 
@@ -303,6 +343,46 @@
         </div>
     </main>
 
-    <script src="app.js?v=10"></script>
+    <!-- Map picker: OpenStreetMap tiles drawn by Leaflet, both bundled in the app -->
+    <div id="map-modal" class="map-modal hidden">
+        <div class="map-card">
+            <h3>اختار مكان المهمة</h3>
+            <p class="map-status" id="map-status" dir="auto">دوس على الخريطة تحط الدبوس، واسحبه لو عايز تظبطه.</p>
+            <div class="map-canvas-wrap">
+                <div id="map-canvas"></div>
+                <button type="button" id="map-locate" class="map-locate" aria-label="رجّعني لمكاني" title="رجّعني لمكاني">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"></circle>
+                        <circle cx="12" cy="12" r="7.2"></circle>
+                        <path d="M12 1.6v3.2M12 19.2v3.2M1.6 12h3.2M19.2 12h3.2"></path>
+                    </svg>
+                </button>
+            </div>
+            <div class="map-actions">
+                <button type="button" id="map-cancel" class="btn-secondary">إلغاء</button>
+                <button type="button" id="map-confirm" class="btn-primary">استخدم المكان ده</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="update-modal" class="update-modal hidden" role="dialog" aria-modal="true" aria-labelledby="update-modal-title">
+        <div class="update-dialog">
+            <h3 id="update-modal-title">التحديثات</h3>
+            <div id="update-spinner" class="update-spinner" aria-hidden="true"></div>
+            <p id="update-modal-status" class="update-modal-status" dir="auto">بيدور على تحديثات…</p>
+            <p id="update-modal-notes" class="update-modal-notes hidden" dir="auto"></p>
+            <div id="update-progress" class="update-progress hidden">
+                <div id="update-progress-fill" class="update-progress-fill"></div>
+            </div>
+            <p id="update-percent" class="update-percent hidden" dir="auto">0%</p>
+            <div class="update-dialog-actions">
+                <button type="button" id="update-modal-action" class="btn-primary hidden">نزّل وثبّت</button>
+                <button type="button" id="update-modal-close" class="btn-secondary">إغلاق</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="vendor/leaflet/leaflet.js"></script>
+    <script src="app.js?v=17"></script>
 </body>
 </html>

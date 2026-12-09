@@ -96,7 +96,31 @@ body {
     align-items: flex-end;
     gap: 20px;
     flex-wrap: wrap;
+    padding-bottom: 6px;
     animation: fadeUp 0.45s ease both;
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+}
+
+.brand-logo {
+    width: 64px;
+    height: 64px;
+    flex: 0 0 auto;
+    border-radius: 16px;
+    object-fit: contain;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 6px;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+}
+
+.brand-text {
+    min-width: 0;
 }
 
 .badge {
@@ -135,6 +159,19 @@ h1 {
     color: var(--text);
     font-weight: 600;
     font-size: 0.95rem;
+}
+
+.admin-badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #0b0e13;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    vertical-align: middle;
+    white-space: nowrap;
 }
 
 .card-surface {
@@ -405,6 +442,7 @@ button:active:not(:disabled) {
     padding: 12px 22px;
     border-radius: 12px;
     box-shadow: 0 8px 20px rgba(79, 195, 247, 0.25);
+    transition: transform 0.12s ease, filter 0.12s ease;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -423,6 +461,7 @@ button:active:not(:disabled) {
     font-size: 0.88rem;
     padding: 10px 16px;
     border-radius: 10px;
+    transition: transform 0.12s ease, filter 0.12s ease;
 }
 
 .btn-secondary:hover {
@@ -479,18 +518,18 @@ button:active:not(:disabled) {
 .card {
     background: var(--surface);
     border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 16px;
+    border-radius: 18px;
     padding: 18px;
     display: flex;
     flex-direction: column;
     gap: 10px;
     box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
-    transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+    transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
     animation: cardIn 0.35s ease both;
 }
 
 .card:hover {
-    transform: translateY(-4px);
+    transform: translateY(-2px);
     border-color: var(--border);
     box-shadow: 0 14px 30px rgba(0, 0, 0, 0.32);
 }
@@ -508,6 +547,9 @@ button:active:not(:disabled) {
 }
 
 .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     font-size: 0.78rem;
     font-weight: 600;
     color: var(--accent);
@@ -601,6 +643,20 @@ button:active:not(:disabled) {
     color: var(--muted);
     font-size: 0.9rem;
     margin-top: 2px;
+}
+
+.update-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.update-app-line {
+    color: var(--text);
+    font-size: 0.86rem;
+    line-height: 1.5;
+    margin-top: 6px;
 }
 
 .admin-panel {
@@ -738,43 +794,36 @@ body.light .card {
     box-shadow: 0 8px 20px rgba(20, 30, 50, 0.08);
 }
 
-.card {
-    border-radius: 18px;
-    transition: transform 0.18s ease, box-shadow 0.18s ease;
-}
-.card:hover {
-    transform: translateY(-2px);
-}
-.btn-primary,
-.btn-secondary {
-    transition: transform 0.12s ease, filter 0.12s ease;
-}
 .btn-primary:active,
 .btn-secondary:active {
     transform: scale(0.97);
-}
-.header {
-    padding-bottom: 6px;
-}
-.due-meta {
-    display: inline-block;
-    margin-top: 6px;
-    padding: 3px 10px;
-    border-radius: 999px;
-    font-size: 0.8rem;
-    background: rgba(251, 191, 36, 0.16);
-    color: var(--warning);
-}
-.due-meta.overdue {
-    background: rgba(248, 113, 113, 0.16);
-    color: var(--danger);
 }
 @media (max-width: 600px) {
     body {
         padding: 18px 12px;
     }
+    .header {
+        align-items: flex-start;
+        gap: 14px;
+    }
+    .brand {
+        gap: 12px;
+    }
+    .brand-logo {
+        width: 52px;
+        height: 52px;
+        border-radius: 14px;
+        padding: 5px;
+    }
+    .badge {
+        margin-bottom: 6px;
+    }
     h1 {
         font-size: 1.6rem;
+        line-height: 1.25;
+    }
+    .subtitle {
+        font-size: 0.9rem;
     }
     .stats-row {
         flex-wrap: wrap;
@@ -892,4 +941,794 @@ body.light .card {
 
 .web-closed strong {
     color: var(--accent);
+}
+
+/* Guest entry, above the sign-in form */
+.auth-guest {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.auth-guest-text {
+    font-size: 0.86rem;
+    color: var(--muted);
+    line-height: 1.45;
+    text-align: center;
+}
+
+.auth-or {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.78rem;
+    color: var(--muted);
+}
+
+.auth-or::before,
+.auth-or::after {
+    content: "";
+    flex: 1 1 auto;
+    height: 1px;
+    background: var(--border);
+}
+
+/* ---------- Map picker (Leaflet + OpenStreetMap, bundled) ---------- */
+.map-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0;
+    background: rgba(6, 9, 14, 0.82);
+}
+
+.map-modal.hidden {
+    display: none;
+}
+
+.map-card {
+    width: 100%;
+    height: 94vh;
+    height: 94dvh; /* keeps the sheet full height while the phone's bars move */
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+    border-radius: 20px 20px 0 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-bottom: none;
+    box-shadow: 0 -18px 60px rgba(0, 0, 0, 0.5);
+}
+
+.map-card h3 {
+    font-size: 1.05rem;
+}
+
+.map-status {
+    font-size: 0.85rem;
+    color: var(--muted);
+    min-height: 1.2em;
+}
+
+.map-canvas-wrap {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+}
+
+.map-canvas-wrap #map-canvas {
+    flex: 1 1 auto;
+}
+
+/* Google-Maps style "my location" button, bottom-right over the map. */
+.map-locate {
+    position: absolute;
+    right: 12px;
+    bottom: 26px;
+    z-index: 500;
+    width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    background: #ffffff;
+    color: #1a73e8;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+    transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.map-locate:hover {
+    background: #f6f8fa;
+}
+
+.map-locate:active {
+    transform: scale(0.94);
+}
+
+.map-locate.busy {
+    opacity: 0.65;
+}
+
+#map-canvas {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #dfe6ee;
+}
+
+.map-actions {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+}
+
+/* On a wide screen keep it a big centred card instead of a full-width sheet. */
+@media (min-width: 720px) {
+    .map-modal {
+        align-items: center;
+        padding: 20px;
+    }
+
+    .map-card {
+        max-width: 680px;
+        height: 86vh;
+        border-radius: 18px;
+        border-bottom: 1px solid var(--border);
+    }
+}
+
+.leaflet-container {
+    font-family: inherit;
+    background: #dfe6ee;
+}
+
+/* ---------- Visible failure states: never leave a spinner running ---------- */
+.alert-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.alert-box .alert-text {
+    flex: 1 1 240px;
+}
+
+.alert-box .alert-retry {
+    flex: 0 0 auto;
+}
+
+.auth-retry {
+    display: flex;
+    justify-content: flex-start;
+}
+
+.auth-retry.hidden {
+    display: none;
+}
+
+.alert-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.alert-text-line {
+    display: block;
+}
+
+.auth-error {
+    white-space: pre-line;
+}
+
+/* A failure banner must not look like the green success one. */
+.alert-box.alert-error {
+    background: rgba(248, 113, 113, 0.14);
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fee2e2;
+}
+
+/* Which server URL the app is using, shown in the Admin panel. */
+.server-indicator {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin: 4px 0 10px;
+    word-break: break-all;
+}
+
+.server-indicator .dot {
+    flex: 0 0 auto;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--muted);
+}
+
+.server-indicator.ok .dot {
+    background: var(--success);
+}
+
+.server-indicator.ok {
+    color: var(--success);
+}
+
+.server-indicator.down .dot {
+    background: var(--danger);
+}
+
+.server-indicator.down {
+    color: var(--danger);
+}
+
+/* Server check: prints exactly what a real request to the server did. */
+.server-check {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0 0 14px;
+    align-items: flex-start;
+}
+
+.server-check-result {
+    width: 100%;
+    max-height: 220px;
+    overflow: auto;
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.78rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+/* ---------- Polish pass ---------- */
+
+/* The icon file carries its own rounded tile now, so the header logo must not frame it twice. */
+.brand-logo {
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 16px;
+    object-fit: cover;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.34);
+}
+
+.radius-hint {
+    margin: -2px 0 4px;
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: var(--muted);
+}
+
+.radius-hint b {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.location-meta {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    line-height: 1.45;
+}
+
+.remind-bell {
+    flex: 0 0 auto;
+    line-height: 1.45;
+    font-size: 0.82rem;
+}
+
+.card.nearby .location-meta {
+    color: var(--success);
+}
+
+.empty-state {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 34px 22px 30px;
+    text-align: center;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: var(--surface);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
+}
+
+.empty-icon {
+    display: grid;
+    place-items: center;
+    width: 54px;
+    height: 54px;
+    margin-bottom: 2px;
+    border-radius: 50%;
+    background: rgba(79, 195, 247, 0.14);
+    font-size: 24px;
+}
+
+.empty-state h3 {
+    font-size: 1.02rem;
+    font-weight: 700;
+}
+
+.empty-state p {
+    max-width: 320px;
+    font-size: 0.88rem;
+    line-height: 1.65;
+    color: var(--muted);
+}
+
+.empty-state .btn-primary {
+    margin-top: 6px;
+}
+
+/* Only transform and shadow move, so nothing costs frames while scrolling. */
+.card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 16px 34px rgba(0, 0, 0, 0.30);
+}
+
+body.light .brand-logo {
+    box-shadow: 0 8px 18px rgba(20, 30, 50, 0.16);
+}
+
+body.light .card,
+body.light .empty-state {
+    border-color: rgba(2, 119, 189, 0.16);
+    box-shadow: 0 10px 24px rgba(20, 30, 50, 0.10);
+}
+
+body.light .card:hover {
+    box-shadow: 0 16px 34px rgba(20, 30, 50, 0.15);
+}
+
+body.light .empty-icon {
+    background: rgba(2, 119, 189, 0.12);
+}
+
+body.light .location-meta {
+    border-top-color: rgba(2, 119, 189, 0.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .card,
+    .card-surface,
+    .btn-primary,
+    .btn-secondary,
+    .empty-state {
+        animation: none;
+        transition: none;
+    }
+
+    .card:hover {
+        transform: none;
+    }
+}
+
+/* Light theme: the form fields were hardcoded dark, which read as broken on a white page. */
+body.light .auth-form input,
+body.light .task-form input {
+    background: #ffffff;
+    border-color: rgba(2, 119, 189, 0.24);
+    color: var(--text);
+}
+
+body.light .auth-form input:focus,
+body.light .task-form input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(2, 119, 189, 0.14);
+}
+
+body.light .alert-box {
+    background: rgba(34, 197, 94, 0.12);
+    border-color: rgba(34, 197, 94, 0.42);
+    color: #14532d;
+}
+
+body.light .alert-box.alert-error {
+    background: rgba(239, 68, 68, 0.10);
+    border-color: rgba(239, 68, 68, 0.42);
+    color: #7f1d1d;
+}
+
+body.light .server-check-result {
+    background: #f7fafd;
+    color: #445064;
+}
+
+/* ---------- 2.5.1 polish ---------- */
+.brand-tags {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.brand-tags .badge {
+    margin-bottom: 0;
+}
+
+.version-chip {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 999px;
+    padding: 3px 9px;
+}
+
+body.light .version-chip {
+    background: rgba(2, 119, 189, 0.07);
+    border-color: rgba(2, 119, 189, 0.18);
+}
+
+/* a quiet glow behind the header */
+.header {
+    position: relative;
+}
+
+.header::before {
+    content: "";
+    position: absolute;
+    inset: -30px -20px auto -20px;
+    height: 170px;
+    background: radial-gradient(60% 100% at 20% 0%, rgba(79, 195, 247, 0.16), transparent 70%);
+    pointer-events: none;
+    z-index: 0;
+}
+
+.header > * {
+    position: relative;
+    z-index: 1;
+}
+
+body.light .header::before {
+    background: radial-gradient(60% 100% at 20% 0%, rgba(2, 119, 189, 0.1), transparent 70%);
+}
+
+/* done-rate bar under the stat pills */
+.stats-row {
+    flex-wrap: wrap;
+}
+
+.stats-progress {
+    flex: 1 1 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    overflow: hidden;
+    margin-top: 2px;
+}
+
+.stats-progress span {
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+    transition: width 0.35s ease;
+}
+
+body.light .stats-progress {
+    background: rgba(2, 119, 189, 0.12);
+}
+
+/* composer */
+.more-options-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: flex-start;
+    background: transparent;
+    border: none;
+    color: var(--accent);
+    font-size: 0.84rem;
+    font-weight: 600;
+    padding: 2px 0;
+    margin-top: -2px;
+}
+
+.more-options-btn svg {
+    transition: transform 0.2s ease;
+}
+
+.more-options-btn.open svg {
+    transform: rotate(180deg);
+}
+
+.form-more {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.form-more.hidden {
+    display: none;
+}
+
+.map-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.location-row {
+    grid-template-columns: 1fr auto;
+}
+
+.coords-row {
+    grid-template-columns: 1fr 1fr 1fr;
+}
+
+/* due chip on a card */
+.due-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: transparent;
+    padding: 0;
+    margin-top: 6px;
+}
+
+.due-chip {
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: rgba(251, 191, 36, 0.16);
+    color: var(--warning);
+}
+
+.due-when {
+    font-size: 0.78rem;
+    color: var(--muted);
+}
+
+.due-meta.overdue .due-chip {
+    background: rgba(248, 113, 113, 0.16);
+    color: var(--danger);
+}
+
+body.light .due-chip {
+    background: rgba(180, 120, 0, 0.14);
+    color: #8a5a00;
+}
+
+body.light .due-meta.overdue .due-chip {
+    background: rgba(200, 40, 40, 0.12);
+    color: #b3261e;
+}
+
+/* the card he just added announces itself once */
+@keyframes cardPop {
+    0% { transform: scale(0.985); box-shadow: 0 0 0 0 rgba(79, 195, 247, 0.45); }
+    60% { transform: scale(1.005); }
+    100% { transform: scale(1); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22); }
+}
+
+.card.just-added {
+    animation: cardPop 0.5s ease both;
+    border-color: var(--accent);
+}
+
+.card:active {
+    transform: scale(0.995);
+}
+
+button:active {
+    transform: scale(0.97);
+}
+
+/* ---- update control (always visible, next to the version chip) ---- */
+.update-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(79, 195, 247, 0.10);
+    color: var(--accent);
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background 0.2s ease, transform 0.12s ease;
+}
+
+.update-btn:active {
+    transform: scale(0.96);
+}
+
+.update-btn:hover {
+    background: rgba(79, 195, 247, 0.18);
+}
+
+.update-dot {
+    position: absolute;
+    top: -3px;
+    inset-inline-end: -3px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--danger);
+    box-shadow: 0 0 0 2px var(--bg);
+    animation: updateDotPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes updateDotPulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.35); opacity: 0.65; }
+}
+
+/* ---- update dialog ---- */
+.update-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 9000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(6, 9, 14, 0.72);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+}
+
+.update-modal.hidden {
+    display: none;
+}
+
+.update-dialog {
+    width: min(94vw, 360px);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 22px 20px 18px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    text-align: center;
+    animation: updateDialogIn 0.18s ease-out;
+}
+
+@keyframes updateDialogIn {
+    from { opacity: 0; transform: translateY(10px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.update-dialog h3 {
+    font-size: 1.05rem;
+    margin-bottom: 14px;
+    color: var(--text);
+}
+
+.update-spinner {
+    width: 34px;
+    height: 34px;
+    margin: 2px auto 14px;
+    border-radius: 50%;
+    border: 3px solid rgba(79, 195, 247, 0.22);
+    border-top-color: var(--accent);
+    animation: updateSpin 0.9s linear infinite;
+}
+
+.update-spinner.hidden {
+    display: none;
+}
+
+@keyframes updateSpin {
+    to { transform: rotate(360deg); }
+}
+
+.update-modal-status {
+    font-size: 0.9rem;
+    color: var(--text);
+    margin-bottom: 10px;
+    line-height: 1.5;
+}
+
+.update-modal-status.error {
+    color: var(--danger);
+}
+
+.update-modal-notes {
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin-bottom: 12px;
+    line-height: 1.6;
+    max-height: 120px;
+    overflow-y: auto;
+    text-align: start;
+}
+
+.update-modal-notes.hidden,
+.update-progress.hidden,
+.update-percent.hidden {
+    display: none;
+}
+
+.update-progress {
+    height: 10px;
+    border-radius: 999px;
+    background: rgba(79, 195, 247, 0.14);
+    overflow: hidden;
+    margin: 12px 0 6px;
+}
+
+.update-progress-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+    transition: width 0.18s ease-out;
+}
+
+.update-percent {
+    font-size: 0.78rem;
+    color: var(--accent);
+    margin-bottom: 10px;
+    font-variant-numeric: tabular-nums;
+}
+
+.update-dialog-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    margin-top: 6px;
+    flex-wrap: wrap;
+}
+
+.update-dialog-actions button {
+    flex: 1 1 130px;
+}
+
+.update-dialog-actions .hidden {
+    display: none;
+}
+
+body.light .update-btn {
+    background: rgba(41, 182, 246, 0.12);
+    color: #0277bd;
+}
+
+body.light .update-dot {
+    box-shadow: 0 0 0 2px #eef4fb;
+}
+
+body.light .update-modal {
+    background: rgba(240, 245, 250, 0.78);
+}
+
+body.light .update-dialog {
+    box-shadow: 0 24px 60px rgba(15, 45, 70, 0.22);
+}
+
+body.light .update-progress {
+    background: rgba(41, 182, 246, 0.18);
 }

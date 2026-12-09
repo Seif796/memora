@@ -4,9 +4,13 @@ const path = require('node:path');
 const SECRET_DIR = path.join(__dirname, 'Secert');
 const DB_PATH = path.join(SECRET_DIR, 'memora-db.json');
 
+function emptyDb() {
+    return { users: [], otps: [], sessions: [], tasks: [], blockedIps: [] };
+}
+
 function readDb() {
     if (!fs.existsSync(DB_PATH)) {
-        return { users: [], otps: [], sessions: [], tasks: [] };
+        return emptyDb();
     }
     try {
         const parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
@@ -14,17 +18,38 @@ function readDb() {
             users: parsed.users || [],
             otps: parsed.otps || [],
             sessions: parsed.sessions || [],
-            tasks: parsed.tasks || []
+            tasks: parsed.tasks || [],
+            // Blocked IPs live here so the list survives a restart.
+            blockedIps: Array.isArray(parsed.blockedIps) ? parsed.blockedIps : []
         };
     } catch {
-        return { users: [], otps: [], sessions: [], tasks: [] };
+        return emptyDb();
     }
 }
 
 function writeDb(data) {
+    const out = {
+        users: data.users || [],
+        otps: data.otps || [],
+        sessions: data.sessions || [],
+        tasks: data.tasks || []
+    };
+
+    // Any caller that does not touch blockedIps must not wipe it.
+    if (Array.isArray(data.blockedIps)) {
+        out.blockedIps = data.blockedIps;
+    } else {
+        try {
+            const current = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+            out.blockedIps = Array.isArray(current.blockedIps) ? current.blockedIps : [];
+        } catch {
+            out.blockedIps = [];
+        }
+    }
+
     fs.mkdirSync(SECRET_DIR, { recursive: true });
     const tmp = DB_PATH + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(out, null, 2), 'utf8');
     fs.renameSync(tmp, DB_PATH);
 }
 

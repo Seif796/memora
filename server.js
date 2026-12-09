@@ -244,6 +244,74 @@ function getAuthUser(req) {
     return user ? publicUser(user) : null;
 }
 
+// ---- an account bound to the address it signed in from -----------------
+// Signing in binds the account to that address. When the app opens later with no token it
+// asks /api/auth/auto and gets straight back in. Only loopback and private addresses are
+// bound: a public network (a cafe, mobile data behind carrier NAT) never binds an account.
+const IP_BIND_LIMIT = 8;
+
+function isPrivateOrLoopback(ip) {
+    const value = String(ip || '').replace(/^::ffff:/, '').trim();
+    if (!value) return false;
+    if (value === '127.0.0.1' || value === '::1' || value === 'localhost') return true;
+    const parts = value.split('.');
+    if (parts.length !== 4) return false;
+    const a = Number(parts[0]);
+    const b = Number(parts[1]);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+    if (a === 10) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // Tailscale
+    return false;
+}
+
+function bindAddressToUser(data, user, ip) {
+    if (!data || !user || !user.id || !ip) return false;
+    if (!isPrivateOrLoopback(ip)) return false;
+
+    const now = new Date().toISOString();
+    // One address belongs to one account: the last account that signed in from it owns it.
+    for (const other of data.users) {
+        if (!Array.isArray(other.boundIps) || other.id === user.id) continue;
+        other.boundIps = other.boundIps.filter((b) => !b || b.ip !== ip);
+    }
+
+    const target = data.users.find((u) => u.id === user.id);
+    if (!target) return false;
+    if (!Array.isArray(target.boundIps)) target.boundIps = [];
+    const existing = target.boundIps.find((b) => b && b.ip === ip);
+    if (existing) existing.at = now;
+    else target.boundIps.push({ ip, at: now });
+    target.boundIps = target.boundIps.slice(-IP_BIND_LIMIT);
+    return true;
+}
+
+// A live session on a private address also counts as "this is his phone": bind it without
+// making him sign out and back in.
+function ensureBoundAddress(userId, ip) {
+    if (!userId || !ip || !isPrivateOrLoopback(ip)) return false;
+    try {
+        const data = db.readDb();
+        const target = (data.users || []).find((u) => u.id === userId);
+        if (!target) return false;
+        const already = Array.isArray(target.boundIps) && target.boundIps.some((b) => b && b.ip === ip);
+        if (already) return false;
+        bindAddressToUser(data, target, ip);
+        db.writeDb(data);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function findUserBoundToAddress(data, ip) {
+    if (!data || !ip) return null;
+    return (data.users || []).find(
+        (u) => Array.isArray(u.boundIps) && u.boundIps.some((b) => b && b.ip === ip)
+    ) || null;
+}
+
 // /api/receive/* needs a logged-in user OR the shared sync key (for the laptop/USB scripts).
 function requireReceiveAuth(req, res) {
     if (getAuthUser(req) || hasValidSyncKey(req)) return true;
@@ -257,6 +325,78 @@ function getLocalVersion() {
         return JSON.parse(raw);
     } catch {
         return { version: '1.0.0', notes: '' };
+    }
+}
+
+// ---- APK releases kept on the phone -----------------------------------
+// The server hands the app its own next APK, so an update no longer depends on GitHub:
+// any Memora-x.y.z.apk in releases/ (or dropped into Receive/ by the Telegram bot) counts.
+const RELEASES_DIR = path.join(__dirname, 'releases');
+const RELEASE_SCAN_DIRS = [RELEASES_DIR, path.join(__dirname, 'Receive')];
+const APK_NAME_RE = /^memora-(\d+\.\d+\.\d+)\.apk$/i;
+
+function parseApkVersion(name) {
+    const m = APK_NAME_RE.exec(String(name || ''));
+    return m ? m[1] : null;
+}
+
+function findLocalApk() {
+    let best = null;
+    for (const dir of RELEASE_SCAN_DIRS) {
+        let files;
+        try {
+            files = fs.readdirSync(dir);
+        } catch {
+            continue;
+        }
+        for (const file of files) {
+            const version = parseApkVersion(file);
+            if (!version) continue;
+            const full = path.join(dir, file);
+            let stat;
+            try {
+                stat = fs.statSync(full);
+            } catch {
+                continue;
+            }
+            if (!stat.isFile() || stat.size < 100000) continue;
+            if (!best || isNewerVersion(version, best.version)) {
+                best = { version, file, dir, path: full, size: stat.size };
+            }
+        }
+    }
+    if (!best) return null;
+
+    best.notes = '';
+    best.sha256 = '';
+    try {
+        const meta = JSON.parse(fs.readFileSync(path.join(RELEASES_DIR, 'latest.json'), 'utf8'));
+        if (meta && String(meta.version) === best.version) {
+            best.notes = String(meta.notes || '');
+            best.sha256 = String(meta.sha256 || '');
+        }
+    } catch {}
+
+    // Without a latest.json the app still gets a checksum: the server hashes the file itself
+    // and remembers the result until the file changes.
+    if (!best.sha256) best.sha256 = apkChecksum(best.path, best.size);
+    return best;
+}
+
+const apkChecksumCache = new Map();
+
+function apkChecksum(filePath, size) {
+    try {
+        const stat = fs.statSync(filePath);
+        const key = `${filePath}:${stat.size}:${stat.mtimeMs}`;
+        const cached = apkChecksumCache.get(key);
+        if (cached) return cached;
+        const digest = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+        apkChecksumCache.clear();
+        apkChecksumCache.set(key, digest);
+        return digest;
+    } catch {
+        return '';
     }
 }
 
@@ -373,7 +513,7 @@ function startUsbCollector() {
 
 const securityAlertsCooldown = new Map();
 const failedLoginTracker = new Map();
-const blockedIps = new Map();
+const blockedIps = new Map(); // ip -> block entry, mirrored into Secert/memora-db.json
 // OTP brute-force limit: 5 wrong tries per phone, then the code is burned.
 const otpAttempts = new Map();
 
@@ -384,11 +524,101 @@ function getClientIp(req) {
     return cleaned === '::1' ? '127.0.0.1' : cleaned;
 }
 
+// ---- blocked IPs -------------------------------------------------------
+// The list is kept in Secert/memora-db.json next to users and tasks, so a restart no
+// longer wipes it. The Map above is only a short-lived cache over that file.
+
+const BLOCK_CACHE_MS = 2000;
+let blockedIpsLoadedAt = 0;
+
+function normalizeBlock(raw, now) {
+    if (!raw || !raw.ip) return null;
+    const permanent = Boolean(raw.permanent);
+    const expiresAt = permanent ? null : (Number(raw.expiresAt) || null);
+    if (!permanent && expiresAt && now > expiresAt) return null;
+    return {
+        ip: String(raw.ip),
+        reason: String(raw.reason || ''),
+        source: String(raw.source || 'manual'),
+        blockedAt: Number(raw.blockedAt) || now,
+        expiresAt: expiresAt,
+        permanent: permanent
+    };
+}
+
+function loadBlockedIps(force) {
+    if (!force && Date.now() - blockedIpsLoadedAt < BLOCK_CACHE_MS) return;
+    blockedIpsLoadedAt = Date.now();
+    blockedIps.clear();
+    let store;
+    try {
+        store = db.readDb();
+    } catch {
+        return;
+    }
+    const now = Date.now();
+    let pruned = false;
+    const list = Array.isArray(store.blockedIps) ? store.blockedIps : [];
+    for (const raw of list) {
+        const entry = normalizeBlock(raw, now);
+        if (!entry) {
+            pruned = true;
+            continue;
+        }
+        blockedIps.set(entry.ip, entry);
+    }
+    if (pruned) saveBlockedIps();
+}
+
+function saveBlockedIps() {
+    try {
+        const store = db.readDb();
+        store.blockedIps = Array.from(blockedIps.values()).sort((a, b) => a.blockedAt - b.blockedAt);
+        db.writeDb(store);
+        blockedIpsLoadedAt = Date.now();
+    } catch (err) {
+        console.error('[blocks] could not save the block list:', err.message);
+    }
+}
+
+function blockIp(ip, { minutes = 0, reason = '', source = 'auto', permanent = false } = {}) {
+    if (!ip || ip === 'unknown') return null;
+    loadBlockedIps(false);
+    const now = Date.now();
+    const existing = blockedIps.get(ip);
+    const expiresAt = permanent ? null : now + Math.max(1, Math.round(Number(minutes) || 0)) * 60 * 1000;
+
+    // Never shorten a block that is already longer, and never downgrade a permanent one.
+    if (existing) {
+        if (existing.permanent) return existing;
+        if (!permanent && existing.expiresAt && existing.expiresAt > expiresAt) return existing;
+    }
+
+    const entry = {
+        ip: ip,
+        reason: reason || (existing ? existing.reason : ''),
+        source: source || 'auto',
+        blockedAt: existing && existing.blockedAt ? existing.blockedAt : now,
+        expiresAt: expiresAt,
+        permanent: Boolean(permanent)
+    };
+    blockedIps.set(ip, entry);
+    saveBlockedIps();
+    return entry;
+}
+
+function listBlockedIps() {
+    loadBlockedIps(false);
+    return Array.from(blockedIps.values()).sort((a, b) => a.blockedAt - b.blockedAt);
+}
+
 function isIpBlocked(ip) {
-    const until = blockedIps.get(ip);
-    if (!until) return false;
-    if (Date.now() > until) {
+    loadBlockedIps(false);
+    const entry = blockedIps.get(ip);
+    if (!entry) return false;
+    if (!entry.permanent && entry.expiresAt && Date.now() > entry.expiresAt) {
         blockedIps.delete(ip);
+        saveBlockedIps();
         return false;
     }
     return true;
@@ -398,7 +628,7 @@ function reportSecurityEvent(req, type, details, { blockMinutes = 0 } = {}) {
     const ip = getClientIp(req);
     const now = Date.now();
     if (blockMinutes > 0) {
-        blockedIps.set(ip, now + blockMinutes * 60 * 1000);
+        blockIp(ip, { minutes: blockMinutes, reason: type, source: 'auto' });
     }
 
     const timeStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
@@ -495,6 +725,58 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/health') {
         return sendJson(res, 200, { ok: true, port: PORT, version: getLocalVersion().version });
+    }
+
+    // Which APK is sitting on this phone right now.
+    if (req.method === 'GET' && pathname === '/api/app/latest') {
+        const release = findLocalApk();
+        if (!release) {
+            return sendJson(res, 200, { ok: false, latestVersion: null, message: 'No APK on the phone yet' });
+        }
+        return sendJson(res, 200, {
+            ok: true,
+            latestVersion: release.version,
+            fileName: release.file,
+            size: release.size,
+            notes: release.notes,
+            sha256: release.sha256,
+            url: '/api/app/download/' + encodeURIComponent(release.file)
+        });
+    }
+
+    // Streams that APK to the app so it can hand it to Android's installer.
+    if (req.method === 'GET' && pathname.startsWith('/api/app/download/')) {
+        const wanted = decodeURIComponent(pathname.slice('/api/app/download/'.length));
+        if (!APK_NAME_RE.test(wanted)) {
+            return sendJson(res, 400, { error: 'Not an APK file name' });
+        }
+        const tokenParam = String(url.searchParams.get('token') || '').trim();
+        const authReq = tokenParam ? { headers: { authorization: 'Bearer ' + tokenParam } } : req;
+        const fromThisPhone = clientIp === '127.0.0.1' || clientIp === '::1';
+        if (!getAuthUser(authReq) && !fromThisPhone) {
+            return sendJson(res, 401, { error: 'Sign in to download the app' });
+        }
+        const release = findLocalApk();
+        if (!release || release.file !== wanted) {
+            return sendJson(res, 404, { error: 'That APK is not on this phone' });
+        }
+        fs.stat(release.path, (statErr, stat) => {
+            if (statErr || !stat.isFile()) {
+                return sendJson(res, 404, { error: 'That APK is not readable' });
+            }
+            res.writeHead(200, {
+                'Content-Type': 'application/vnd.android.package-archive',
+                'Content-Length': stat.size,
+                'Content-Disposition': `attachment; filename="${release.file}"`,
+                'Cache-Control': 'no-store'
+            });
+            const stream = fs.createReadStream(release.path);
+            stream.on('error', () => {
+                try { res.destroy(); } catch {}
+            });
+            stream.pipe(res);
+        });
+        return;
     }
 
     if (req.method === 'POST' && pathname === '/api/device/request-approval') {
@@ -660,24 +942,42 @@ function mergeDb(local, remote) {
     // Check for remote updates
     if (req.method === 'GET' && pathname === '/api/update/check') {
         const local = getLocalVersion();
+        const release = findLocalApk();
+        let latestVersion = local.version;
+        let notes = local.notes || '';
+        let source = 'server';
+
+        // GitHub is still checked when it answers, but the APK on this phone wins when it is newer.
         try {
             const remoteRes = await fetch(`${REMOTE_VERSION_URL}?t=${Date.now()}`);
-            if (!remoteRes.ok) throw new Error('Could not fetch remote version');
-            const remote = await remoteRes.json();
-            return sendJson(res, 200, {
-                currentVersion: local.version,
-                latestVersion: remote.version,
-                notes: remote.notes || '',
-                hasUpdate: isNewerVersion(remote.version, local.version)
-            });
-        } catch {
-            return sendJson(res, 200, {
-                currentVersion: local.version,
-                latestVersion: local.version,
-                notes: local.notes || '',
-                hasUpdate: false
-            });
+            if (remoteRes.ok) {
+                const remote = await remoteRes.json();
+                if (remote && remote.version && isNewerVersion(remote.version, latestVersion)) {
+                    latestVersion = remote.version;
+                    notes = remote.notes || notes;
+                    source = 'github';
+                }
+            }
+        } catch {}
+
+        if (release && isNewerVersion(release.version, latestVersion)) {
+            latestVersion = release.version;
+            notes = release.notes || notes;
+            source = 'apk';
         }
+
+        return sendJson(res, 200, {
+            currentVersion: local.version,
+            latestVersion,
+            notes,
+            source,
+            hasUpdate: isNewerVersion(latestVersion, local.version),
+            appVersion: release ? release.version : null,
+            appFileName: release ? release.file : null,
+            appSize: release ? release.size : 0,
+            sha256: release ? release.sha256 : '',
+            appUrl: release ? '/api/app/download/' + encodeURIComponent(release.file) : null
+        });
     }
 
     // Apply update (Admin only)
@@ -743,6 +1043,7 @@ function mergeDb(local, remote) {
             logEvent('signup', newUser.id, newUser.email);
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
+            bindAddressToUser(data, newUser, clientIp);
             saveAndSync(data);
 
             return sendJson(res, 201, { token, user: publicUser(newUser) });
@@ -752,6 +1053,32 @@ function mergeDb(local, remote) {
     }
 
     // Log In (email or username + password)
+    // The app opens with no token: if this address belongs to an account, sign it straight in.
+    if (req.method === 'POST' && pathname === '/api/auth/auto') {
+        try {
+            const data = db.readDb();
+            const user = findUserBoundToAddress(data, clientIp);
+            if (!user) {
+                return sendJson(res, 401, { error: 'No account is bound to this address', bound: false });
+            }
+
+            const now = Date.now();
+            data.sessions = (data.sessions || []).filter((s) => {
+                const created = Date.parse(s.createdAt || '');
+                return Number.isFinite(created) && now - created <= SESSION_MAX_AGE_MS;
+            });
+
+            const token = crypto.randomBytes(24).toString('hex');
+            data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString(), via: 'ip' });
+            db.writeDb(data);
+            logEvent('login', user.id, `auto:${clientIp}`);
+
+            return sendJson(res, 200, { token, user: publicUser(user), bound: true, ip: clientIp });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
     if (req.method === 'POST' && pathname === '/api/auth/login') {
         try {
             const body = await readBody(req);
@@ -805,6 +1132,7 @@ function mergeDb(local, remote) {
 
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
+            bindAddressToUser(data, user, clientIp);
             logEvent('login', user.id, identifier);
             saveAndSync(data);
 
@@ -853,6 +1181,7 @@ function mergeDb(local, remote) {
             otpAttempts.delete(phone);
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
+            bindAddressToUser(data, user, clientIp);
             saveAndSync(data);
 
             return sendJson(res, 200, { token, user: publicUser(user) });
@@ -864,6 +1193,7 @@ function mergeDb(local, remote) {
     if (req.method === 'GET' && pathname === '/api/auth/me') {
         const user = getAuthUser(req);
         if (!user) return sendJson(res, 401, { error: 'Unauthorized' });
+        ensureBoundAddress(user.id, clientIp);
         return sendJson(res, 200, { user });
     }
 
@@ -1229,6 +1559,13 @@ function checkDailySummary() {
     }
 }
 
+// A half-open or stalled connection must not hold the phone hostage. These are set on the
+// server object itself, and they stay short enough that a slow phone network still works.
+// (server.timeout is left alone: it would cut long APK downloads short.)
+server.headersTimeout = 20 * 1000;
+server.requestTimeout = 30 * 1000;
+server.keepAliveTimeout = 15 * 1000;
+
 server.listen(PORT, '0.0.0.0', () => {
     const { version } = getLocalVersion();
     console.log(`Memora v${version} running at http://localhost:${PORT}`);
@@ -1236,6 +1573,9 @@ server.listen(PORT, '0.0.0.0', () => {
         console.log(`Network access: http://${ip}:${PORT}`);
     });
     initTelegramBot();
+    loadBlockedIps(true);
+    console.log(`Blocked IPs restored from the database: ${blockedIps.size}`);
+    console.log(`Timeouts: headers ${server.headersTimeout / 1000}s, request ${server.requestTimeout / 1000}s, keep-alive ${server.keepAliveTimeout / 1000}s`);
     setInterval(checkDueReminders, 30 * 1000);
     backupDb();
     setInterval(backupDb, 6 * 60 * 60 * 1000);

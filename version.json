@@ -1,4 +1,4 @@
 {
-  "version": "2.3.0",
-  "notes": "Flash drive access log: every open request is logged with device, Windows user, IP and time, approved or denied, shown in the vault menu and in the site admin panel. Alerts when the drive opens from a new PC or late at night. Auto-lock after inactivity. /webclose and /openweb close and open the Tasks site from Telegram. Richer /status, new /lastlogin, and a Telegram Approve before downloading the Receive folder or the database."
+  "version": "2.5.2",
+  "notes": "زرار تحديث ظاهر لكل الناس جوه التطبيق: بيدور على السيرفر، ولو فيه نسخة أحدث بيفتح نافذة بشريط تقدم بينزّل الأبديت ويسلّمه لأندرويد يثبّته. التطبيق بيسأل السيرفر كل ثانية بسرعة عشان يلاقي الأبديت في لحظتها. والبوت بقى يرفع الأبديت من جيتهاب على السيرفر بأمر واحد: ارفع الأبديت."
 }

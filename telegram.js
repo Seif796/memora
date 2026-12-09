@@ -8,6 +8,10 @@ const CHAT_ID_FILE = path.join(__dirname, 'Secert', 'chat-id.txt');
 const UPDATED_FLAG_FILE = path.join(__dirname, 'Secert', 'just-updated.txt');
 const WELCOME_ONCE_FILE = path.join(__dirname, 'Secert', 'welcome-sent.txt');
 const RX_SOURCE_FILE = path.join(__dirname, 'Secert', 'receive-source.txt');
+const crypto = require('node:crypto');
+// The APKs the app updates itself from live here, next to the server.
+const RELEASES_DIR = path.join(__dirname, 'releases');
+const GH_REPO = 'Seif796/memora';
 
 let cachedChatId = process.env.TELEGRAM_CHAT_ID || (fs.existsSync(CHAT_ID_FILE) ? fs.readFileSync(CHAT_ID_FILE, 'utf8').trim() : '');
 let lastUpdateOffset = 0;
@@ -237,17 +241,38 @@ async function handleBotCommands() {
 
             // Save any document sent directly to the bot into Receive/
             if (msg.document && msg.document.file_id) {
+                const safeName = path.basename(msg.document.file_name || `file_${Date.now()}`);
+                const isApk = /\.apk$/i.test(safeName);
+                const ownerChat = typeof isOwnerChat === 'function' ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
                 try {
                     const fileInfo = await tgRequest('getFile', { file_id: msg.document.file_id });
                     if (fileInfo && fileInfo.ok && fileInfo.result && fileInfo.result.file_path) {
                         const fileUrl = `https://api.telegram.org/file/bot${getBotToken()}/${fileInfo.result.file_path}`;
-                        const dl = await fetch(fileUrl, { signal: AbortSignal.timeout(15000) });
+                        const dl = await fetch(fileUrl, { signal: AbortSignal.timeout(120000) });
                         if (dl.ok) {
-                            const safeName = path.basename(msg.document.file_name || `file_${Date.now()}`);
-                            const rxDir = path.join(__dirname, 'Receive');
-                            fs.mkdirSync(rxDir, { recursive: true });
-                            fs.writeFileSync(path.join(rxDir, safeName), Buffer.from(await dl.arrayBuffer()));
-                            await sendTelegramMessage(`Saved "${safeName}" into Receive/!`, chatId);
+                            const buffer = Buffer.from(await dl.arrayBuffer());
+                            const found = /(\d+\.\d+\.\d+)/.exec(safeName);
+                            if (isApk && ownerChat) {
+                                const notes = String(msg.caption || '').slice(0, 600);
+                                if (!found) {
+                                    pendingUpdateChat = { chatId, buffer, notes };
+                                    await sendTelegramMessage(
+                                        `استلمت "${safeName}". ابعتلي رقم الإصدار بس (مثال 2.5.2) وأنا أرفعه على السيرفر.`,
+                                        chatId
+                                    );
+                                } else {
+                                    const meta = publishApk(buffer, found[1], notes);
+                                    await sendTelegramMessage(
+                                        `قشطة ✅\nنزّلت v${meta.version} على السيرفر. التطبيق هيلاقيها لوحده في خلال ثواني.`,
+                                        chatId
+                                    );
+                                }
+                            } else {
+                                const rxDir = path.join(__dirname, 'Receive');
+                                fs.mkdirSync(rxDir, { recursive: true });
+                                fs.writeFileSync(path.join(rxDir, safeName), buffer);
+                                await sendTelegramMessage(`Saved "${safeName}" into Receive/!`, chatId);
+                            }
                         }
                     }
                 } catch (err) {
@@ -266,18 +291,211 @@ async function handleBotCommands() {
     }
 }
 
+// ---- blocked IPs (stored in the database, so they survive a restart) ----
+function activeBlocks() {
+    const store = db.readDb();
+    const now = Date.now();
+    return (Array.isArray(store.blockedIps) ? store.blockedIps : [])
+        .filter((b) => b && b.ip && (b.permanent || !b.expiresAt || Number(b.expiresAt) > now))
+        .sort((a, b) => (Number(a.blockedAt) || 0) - (Number(b.blockedAt) || 0));
+}
+
+function saveBlocks(list) {
+    const store = db.readDb();
+    store.blockedIps = list;
+    db.writeDb(store);
+}
+
+function blockTimeLeft(entry) {
+    if (!entry || entry.permanent || !entry.expiresAt) return 'permanent';
+    const ms = Number(entry.expiresAt) - Date.now();
+    if (ms <= 0) return 'expired';
+    const mins = Math.ceil(ms / 60000);
+    return mins >= 60 ? Math.round(mins / 60) + 'h left' : mins + ' min left';
+}
+
+// ---- app updates: GitHub -> this phone -------------------------------------
+// "ارفع الأبديت" looks at GitHub for a newer APK than the one published here, pulls it down
+// and publishes it into releases/, which is the folder the app updates itself from.
+let pendingUpdateChat = null;
+
+function normArabic(value) {
+    return String(value || '')
+        .toLowerCase()
+        .replace(/[\u064B-\u0652\u0640]/g, '')
+        .replace(/[إأآا]/g, 'ا')
+        .replace(/[ىي]/g, 'ي')
+        .replace(/ة/g, 'ه')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function versionParts(value) {
+    return String(value || '0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+}
+
+function versionNewer(candidate, current) {
+    const a = versionParts(candidate);
+    const b = versionParts(current);
+    const len = Math.max(a.length, b.length);
+    for (let i = 0; i < len; i++) {
+        const x = a[i] || 0;
+        const y = b[i] || 0;
+        if (x > y) return true;
+        if (x < y) return false;
+    }
+    return false;
+}
+
+function currentPublishedVersion() {
+    let best = '0.0.0';
+    try {
+        const meta = JSON.parse(fs.readFileSync(path.join(RELEASES_DIR, 'latest.json'), 'utf8'));
+        if (meta && meta.version) best = String(meta.version);
+    } catch {}
+    try {
+        for (const file of fs.readdirSync(RELEASES_DIR)) {
+            const found = /^memora-(\d+\.\d+\.\d+)\.apk$/i.exec(file);
+            if (found && versionNewer(found[1], best)) best = found[1];
+        }
+    } catch {}
+    return best;
+}
+
+function normalizeVersion(value) {
+    const raw = String(value || '').replace(/^v/i, '').trim();
+    if (!/^\d+(\.\d+){0,2}$/.test(raw)) return '';
+    const parts = raw.split('.');
+    while (parts.length < 3) parts.push('0');
+    return parts.slice(0, 3).join('.');
+}
+
+function publishApk(buffer, version, notes) {
+    const ver = normalizeVersion(version);
+    if (!ver) throw new Error('version must look like 2.5.2');
+    fs.mkdirSync(RELEASES_DIR, { recursive: true });
+    const fileName = `Memora-${ver}.apk`;
+    fs.writeFileSync(path.join(RELEASES_DIR, fileName), buffer);
+    const meta = {
+        version: ver,
+        fileName,
+        size: buffer.length,
+        sha256: crypto.createHash('sha256').update(buffer).digest('hex'),
+        notes: String(notes || '').slice(0, 800),
+        publishedAt: new Date().toISOString()
+    };
+    fs.writeFileSync(path.join(RELEASES_DIR, 'latest.json'), JSON.stringify(meta, null, 2), 'utf8');
+    // keep the three newest APKs only
+    try {
+        const apks = fs.readdirSync(RELEASES_DIR)
+            .filter((f) => /^memora-\d+\.\d+\.\d+\.apk$/i.test(f))
+            .map((f) => ({ f, v: /^memora-(\d+\.\d+\.\d+)\.apk$/i.exec(f)[1] }))
+            .sort((a, b) => (versionNewer(a.v, b.v) ? -1 : 1));
+        apks.slice(3).forEach((item) => {
+            try { fs.unlinkSync(path.join(RELEASES_DIR, item.f)); } catch {}
+        });
+    } catch {}
+    return meta;
+}
+
+async function fetchGithubApk() {
+    const res = await fetch(`https://api.github.com/repos/${GH_REPO}/releases?per_page=30`, {
+        headers: { 'User-Agent': 'Memora', Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(20000)
+    });
+    if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+    const list = await res.json();
+    if (!Array.isArray(list)) throw new Error('GitHub sent something unexpected');
+    let best = null;
+    for (const release of list) {
+        if (!release || release.draft) continue;
+        const tag = String(release.tag_name || '');
+        for (const asset of (release.assets || [])) {
+            const name = String(asset.name || '');
+            if (!/\.apk$/i.test(name)) continue;
+            const found = /(\d+(?:\.\d+){0,2})/.exec(name)
+                || /(\d+(?:\.\d+){0,2})/.exec(tag)
+                || /(\d+(?:\.\d+){0,2})/.exec(String(release.name || ''));
+            if (!found) continue;
+            const version = normalizeVersion(found[1]);
+            if (!version) continue;
+            if (!best || versionNewer(version, best.version)) {
+                best = {
+                    version,
+                    url: asset.browser_download_url,
+                    name,
+                    size: asset.size || 0,
+                    notes: String(release.body || release.name || '').slice(0, 600)
+                };
+            }
+        }
+    }
+    return best;
+}
+
+async function uploadUpdateFromGithub(chatId) {
+    await sendTelegramMessage('بشوف على جيتهاب…', chatId);
+    let found = null;
+    try {
+        found = await fetchGithubApk();
+    } catch (err) {
+        return await sendTelegramMessage(`مش قادر أوصل لجيتهاب: ${err.message}`, chatId);
+    }
+    const current = currentPublishedVersion();
+    if (!found) {
+        return await sendTelegramMessage(`مفيش\nمفيش أي APK على جيتهاب، واللي على السيرفر v${current}.`, chatId);
+    }
+    if (!versionNewer(found.version, current)) {
+        return await sendTelegramMessage(`مفيش\nاللي على جيتهاب v${found.version} واللي على السيرفر v${current}.`, chatId);
+    }
+    try {
+        const dl = await fetch(found.url, { signal: AbortSignal.timeout(120000) });
+        if (!dl.ok) return await sendTelegramMessage(`جيتهاب رفض تنزيل الملف (${dl.status}).`, chatId);
+        const buffer = Buffer.from(await dl.arrayBuffer());
+        const meta = publishApk(buffer, found.version, found.notes);
+        await sendTelegramMessage(
+            `قشطة ✅\nنزّلت v${meta.version} (${(meta.size / 1048576).toFixed(1)} ميجا) وحطيتها على السيرفر.\nالتطبيق هيلاقيها لوحده في خلال ثواني.`,
+            chatId
+        );
+    } catch (err) {
+        await sendTelegramMessage(`التنزيل فشل: ${err.message}`, chatId);
+    }
+}
+
+const IP_ARG_RE = /^(\d{1,3}\.){3}\d{1,3}$/;
+
 async function runTextCommand(rawText, chatId) {
     const parts = rawText.trim().split(/\s+/);
     const cmd = parts[0].toLowerCase();
     const arg = rawText.slice(parts[0].length).trim();
     const store = db.readDb();
     const ownChat = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
-    const OWNER_ONLY = ["/admin", "/backup", "/update", "/restart", "/receive", "/recive", "/check", "/adminre", "/link", "/people", "/remove", "/addall", "/publish"];
+    const OWNER_ONLY = ["/admin", "/backup", "/update", "/restart", "/receive", "/recive", "/check", "/adminre", "/link", "/people", "/remove", "/addall", "/publish", "/block", "/blocked", "/blocks", "/unblock", "/unbind"];
     if (!ownChat && OWNER_ONLY.indexOf(cmd) > -1) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
+
+    // "ارفع الأبديت" / "نزل التحديث" - pull the newest APK from GitHub onto this phone.
+    const flat = normArabic(rawText);
+    if (/(ارفع|نزل|حمل|جيب|هات|update|upload)/.test(flat) && /(ابديت|تحديث|ابلكيشن|تطبيق|apk|update)/.test(flat) && !/^\/update\b/.test(cmd)) {
+        if (!ownChat) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
+        return await uploadUpdateFromGithub(chatId);
+    }
+
+    // A bare version number answers "which version is this APK?"
+    if (pendingUpdateChat && pendingUpdateChat.chatId === chatId && /^\d+\.\d+\.\d+$/.test(arg || rawText.trim())) {
+        const ver = (arg || rawText.trim()).trim();
+        const held = pendingUpdateChat;
+        pendingUpdateChat = null;
+        try {
+            const meta = publishApk(held.buffer, ver, held.notes);
+            return await sendTelegramMessage(`قشطة ✅\nنزّلت v${meta.version} على السيرفر. التطبيق هيلاقيها لوحده في خلال ثواني.`, chatId);
+        } catch (err) {
+            return await sendTelegramMessage(`مش عارف أرفع الملف: ${err.message}`, chatId);
+        }
+    }
 
     if (cmd === '/start' || cmd === '/menu') {
         await sendTelegramMessage(
-            `Memora Bot Control Menu (Chat ID: ${chatId})\nSite: https://seif796.github.io/memora/\n\nText Commands:\n/addtask <title> - Add a task\n/done <number> - Mark task done\n/backup - Download DB backup\n/status - Server health & uptime`,
+            `Memora Bot Control Menu (Chat ID: ${chatId})\nText Commands:\n/addtask <title> - Add a task\n/done <number> - Mark task done\n/backup - Download DB backup\n/status - Server health & uptime\n/blocked - Blocked IPs\n/block <ip> [minutes] - Block an IP\n/unblock <number|all> - Unblock\n/unbind - Addresses bound to accounts\n/apk - Pull the newest APK from GitHub onto this phone\n\nOr just say: ارفع الأبديت`,
             chatId,
             {
                 reply_markup: {
@@ -319,7 +537,7 @@ async function runTextCommand(rawText, chatId) {
         const adminUser = store.users.find((u) => u.role === 'admin') || store.users[0];
         const email = process.env.ADMIN_EMAIL || (adminUser ? adminUser.email : 'Not set');
         await sendTelegramMessage(
-            `Memora Admin Account:\nEmail: ${email}\nPassword: (hidden for security)\nSite: https://seif796.github.io/memora/`,
+            `Memora Admin Account:\nEmail: ${email}\nPassword: (hidden for security)`,
             chatId
         );
     } else if (cmd === '/backup') {
@@ -362,6 +580,124 @@ async function runTextCommand(rawText, chatId) {
             store.tasks[idx].done = !store.tasks[idx].done;
             db.writeDb(store);
             await sendTelegramMessage(`Task "${store.tasks[idx].title}" is now ${store.tasks[idx].done ? 'DONE' : 'ACTIVE'}.`, chatId);
+        }
+    } else if (cmd === '/blocked' || cmd === '/blocks') {
+        const list = activeBlocks();
+        if (!list.length) {
+            await sendTelegramMessage('No IPs are blocked right now.', chatId);
+        } else {
+            const lines = ['Blocked IPs (saved in the database, they survive a restart):'];
+            list.forEach((b, i) => {
+                lines.push(`${i + 1}. ${b.ip} - ${blockTimeLeft(b)} - ${b.reason || 'no reason'}`);
+            });
+            lines.push('', 'Unblock one with /unblock <number>. Clear everything with /unblock all.');
+            await sendTelegramMessage(lines.join('\n'), chatId);
+        }
+    } else if (cmd === '/block') {
+        const args = arg.split(/\s+/).filter(Boolean);
+        let ip = args[0] || '';
+        if (ip.toLowerCase() === 'ip') ip = args[1] || '';
+        if (!IP_ARG_RE.test(ip)) {
+            await sendTelegramMessage(
+                'Usage: /block 1.2.3.4 (permanent) or /block 1.2.3.4 30 (30 minutes), then an optional reason.\nSee the list with /blocked',
+                chatId
+            );
+        } else {
+            let rest = args.slice(ip === args[0] ? 1 : 2);
+            let minutes = 0;
+            let permanent = true;
+            if (rest.length && /^\d+$/.test(rest[0])) {
+                minutes = Math.max(1, parseInt(rest.shift(), 10));
+                permanent = false;
+            } else if (rest.length && /^perm(anent)?$/i.test(rest[0])) {
+                rest.shift();
+            }
+            const reason = rest.join(' ').slice(0, 120);
+            const list = activeBlocks();
+            const existing = list.find((b) => b.ip === ip);
+            const now = Date.now();
+            const entry = {
+                ip: ip,
+                reason: reason || (existing && existing.reason) || 'Blocked from Telegram',
+                source: 'telegram',
+                blockedAt: existing && existing.blockedAt ? existing.blockedAt : now,
+                expiresAt: permanent ? null : now + minutes * 60 * 1000,
+                permanent: permanent
+            };
+            const merged = list.filter((b) => b.ip !== ip).concat([entry])
+                .sort((a, b) => (Number(a.blockedAt) || 0) - (Number(b.blockedAt) || 0));
+            saveBlocks(merged);
+            const idx = merged.findIndex((b) => b.ip === ip) + 1;
+            await sendTelegramMessage(
+                `Blocked ${ip} ${permanent ? 'permanently' : 'for ' + minutes + ' min'} (#${idx} in the list).\nSaved in the database, so it survives a restart.`,
+                chatId
+            );
+        }
+    } else if (cmd === '/unblock') {
+        const args = arg.split(/\s+/).filter(Boolean);
+        let target = args[0] || '';
+        if (target.toLowerCase() === 'ip') target = args[1] || '';
+        const list = activeBlocks();
+        if (!list.length) {
+            await sendTelegramMessage('Nothing is blocked right now.', chatId);
+        } else if (target.toLowerCase() === 'all') {
+            const count = list.length;
+            saveBlocks([]);
+            await sendTelegramMessage(`Cleared all ${count} blocked IP(s).`, chatId);
+        } else if (/^\d+$/.test(target)) {
+            const idx = parseInt(target, 10) - 1;
+            if (idx < 0 || idx >= list.length) {
+                await sendTelegramMessage(`Usage: /unblock <number between 1 and ${list.length}>, or /unblock all. See /blocked for the numbers.`, chatId);
+            } else {
+                const removed = list[idx];
+                saveBlocks(list.filter((b) => b.ip !== removed.ip));
+                await sendTelegramMessage(`Unblocked ${removed.ip}.`, chatId);
+            }
+        } else if (IP_ARG_RE.test(target)) {
+            saveBlocks(list.filter((b) => b.ip !== target));
+            await sendTelegramMessage(`Unblocked ${target}.`, chatId);
+        } else {
+            await sendTelegramMessage('Usage: /unblock <number>, /unblock all, or /blocked to see the numbers.', chatId);
+        }
+    } else if (cmd === '/unbind') {
+        const args = arg.split(/\s+/).filter(Boolean);
+        const target = args[0] || '';
+        const store2 = db.readDb();
+        const bound = [];
+        (store2.users || []).forEach((u) => {
+            (Array.isArray(u.boundIps) ? u.boundIps : []).forEach((b) => {
+                if (b && b.ip) bound.push({ userId: u.id, name: u.username || u.email || String(u.id), ip: b.ip });
+            });
+        });
+        if (!bound.length) {
+            await sendTelegramMessage('No address is bound to an account right now.', chatId);
+        } else if (target.toLowerCase() === 'all') {
+            store2.users.forEach((u) => { u.boundIps = []; });
+            db.writeDb(store2);
+            await sendTelegramMessage(`Cleared ${bound.length} address binding(s).`, chatId);
+        } else if (/^\d+$/.test(target)) {
+            const idx = parseInt(target, 10) - 1;
+            if (idx < 0 || idx >= bound.length) {
+                await sendTelegramMessage(`Usage: /unbind <number between 1 and ${bound.length}> or /unbind all`, chatId);
+            } else {
+                const pick = bound[idx];
+                store2.users.forEach((u) => {
+                    if (Array.isArray(u.boundIps)) u.boundIps = u.boundIps.filter((b) => !b || b.ip !== pick.ip);
+                });
+                db.writeDb(store2);
+                await sendTelegramMessage(`Unbound ${pick.ip} from ${pick.name}.`, chatId);
+            }
+        } else if (IP_ARG_RE.test(target)) {
+            store2.users.forEach((u) => {
+                if (Array.isArray(u.boundIps)) u.boundIps = u.boundIps.filter((b) => !b || b.ip !== target);
+            });
+            db.writeDb(store2);
+            await sendTelegramMessage(`Unbound ${target}.`, chatId);
+        } else {
+            const lines = ['Addresses bound to accounts:'];
+            bound.forEach((b, i) => lines.push(`${i + 1}. ${b.ip} - ${b.name}`));
+            lines.push('', 'Unbind one with /unbind <number>, or everything with /unbind all.');
+            await sendTelegramMessage(lines.join('\n'), chatId);
         }
     } else if (cmd === '/check') {
         const pendingList = [];
@@ -439,6 +775,9 @@ async function runTextCommand(rawText, chatId) {
         } catch (err) {
             await sendTelegramMessage(`Update failed: ${err.message}`, chatId);
         }
+    } else if (cmd === "/apk" || cmd === "/updateapk") {
+        if (!ownChat) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
+        await uploadUpdateFromGithub(chatId);
     } else if (cmd === "/publish") {
         const own = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
         if (!own) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
@@ -554,6 +893,10 @@ function syncBotCommandsMenu() {
             { command: 'admin', description: 'عرض إيميل وباسورد الأدمن' },
             { command: 'backup', description: 'تحميل نسخة احتياطية لقاعدة البيانات' },
             { command: 'update', description: 'تحديث السيرفر وإعادة التشغيل' },
+            { command: 'blocked', description: 'عرض قائمة عناوين IP المحظورة' },
+            { command: 'block', description: 'حظر عنوان IP (مثال: /block 1.2.3.4 30)' },
+            { command: 'unblock', description: 'فك الحظر برقم أو الكل (مثال: /unblock 1)' },
+            { command: 'apk', description: 'ارفع أحدث نسخة من جيتهاب للسيرفر' },
             { command: 'restart', description: 'إعادة تشغيل السيرفر' }
         ]
     }).catch(() => {});
@@ -590,6 +933,8 @@ function initTelegramBot() {
 }
 
 module.exports = {
+    __update: { fetchGithubApk, uploadUpdateFromGithub, publishApk, currentPublishedVersion, normalizeVersion },
+    runTextCommand,
     initTelegramBot,
     sendTelegramMessage,
     sendDeviceApprovalRequest,
