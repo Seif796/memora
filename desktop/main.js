@@ -88,7 +88,7 @@ async function getText(url) {
 // exe; version.json on the server carries the same value as a second source.
 async function expectedDesktopSha(version) {
     try {
-        const text = await getText(`https://github.com/${REPO}/releases/download/v${version}/MemoraDesktop-${version}.exe.sha256`);
+        const text = await getText(`https://github.com/${REPO}/releases/download/v${version}/${desktopAssetName(version)}.sha256`);
         const found = parseSha(text);
         if (found) return found;
     } catch (err) {}
@@ -113,8 +113,17 @@ function newer(candidate, current) {
     return false;
 }
 
+// An installed copy updates by running the new setup quietly; a portable copy swaps the exe.
+function isInstalledBuild() {
+    return !process.env.PORTABLE_EXECUTABLE_FILE;
+}
+
+function desktopAssetName(version) {
+    return `MemoraDesktop-${version}.exe`;
+}
+
 function desktopAssetUrl(version) {
-    return `https://github.com/${REPO}/releases/download/v${version}/MemoraDesktop-${version}.exe`;
+    return `https://github.com/${REPO}/releases/download/v${version}/${desktopAssetName(version)}`;
 }
 
 async function assetExists(version) {
@@ -221,6 +230,34 @@ async function backgroundCheck() {
     }
 }
 
+// First run of the downloaded file puts the app on this PC: one copy in the user's
+// own folder and one shortcut on the desktop. Later launches come from that shortcut.
+function ensureInstalled() {
+    if (process.platform !== 'win32') return;
+    const portable = process.env.PORTABLE_EXECUTABLE_FILE;
+    if (!portable) return;
+    const config = readConfig();
+    const dir = path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'Memora');
+    const target = path.join(dir, 'Memora.exe');
+    if (config.installed === target && fs.existsSync(target)) return;
+    try {
+        fs.mkdirSync(dir, { recursive: true });
+        if (path.resolve(portable) !== path.resolve(target)) fs.copyFileSync(portable, target);
+        const desktop = app.getPath('desktop');
+        const link = path.join(desktop, 'Memora.lnk');
+        const script = [
+            '$s = (New-Object -ComObject WScript.Shell).CreateShortcut(' + JSON.stringify(link) + ');',
+            '$s.TargetPath = ' + JSON.stringify(target) + ';',
+            '$s.WorkingDirectory = ' + JSON.stringify(dir) + ';',
+            '$s.IconLocation = ' + JSON.stringify(target + ',0') + ';',
+            '$s.Save()'
+        ].join(' ');
+        spawn('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', script], { windowsHide: true, stdio: 'ignore' });
+        writeConfig({ installed: target });
+    } catch (err) {
+    }
+}
+
 function createWindow() {
     mainWindow = new BrowserWindow({
         width: 470,
@@ -284,7 +321,7 @@ ipcMain.handle('memora:server', (event, url) => {
 ipcMain.handle('memora:install', async (event, version) => {
     if (process.platform !== 'win32') return { ok: false, error: 'Windows only' };
     try {
-        const file = path.join(os.tmpdir(), `MemoraDesktop-${version}.exe`);
+        const file = path.join(os.tmpdir(), desktopAssetName(version));
         await downloadTo(desktopAssetUrl(version), file);
         // Never replace this exe with a file whose fingerprint does not match the one
         // published for that version.
@@ -320,6 +357,7 @@ if (!single) {
     });
     app.whenReady().then(() => {
         notifiedVersion = String(readConfig().notifiedVersion || '');
+        ensureInstalled();
         createWindow();
         setTimeout(backgroundCheck, 8000);
         setInterval(backgroundCheck, CHECK_MS);

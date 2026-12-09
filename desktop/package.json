@@ -1,7 +1,7 @@
 {
   "name": "memora-desktop",
   "productName": "Memora",
-  "version": "2.6.8",
+  "version": "2.6.10",
   "description": "Memora for Windows",
   "main": "main.js",
   "author": "Seif Hamza",
@@ -24,7 +24,8 @@
       "sha.js",
       "preload.js",
       "web/**/*",
-      "package.json"
+      "package.json",
+      "build-icon.png"
     ],
     "win": {
       "target": [
@@ -33,13 +34,13 @@
       "artifactName": "MemoraDesktop-${version}.exe",
       "signAndEditExecutable": false
     },
-    "portable": {
-      "artifactName": "MemoraDesktop-${version}.exe"
-    },
     "compression": "normal",
     "electronLanguages": [
       "en-US",
       "ar"
-    ]
+    ],
+    "portable": {
+      "artifactName": "MemoraDesktop-${version}.exe"
+    }
   }
 }
