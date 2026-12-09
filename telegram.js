@@ -413,13 +413,12 @@ async function fetchGithubApk() {
         for (const asset of (release.assets || [])) {
             const name = String(asset.name || '');
             if (!/\.apk$/i.test(name)) continue;
-            // Only a real x.y.z counts: the Actions workflow publishes "Memora-<run>.apk"
-            // under a "v<run>" tag, and those are not versions.
-            const found = /(\d+\.\d+\.\d+)/.exec(name)
-                || /(\d+\.\d+\.\d+)/.exec(tag)
-                || /(\d+\.\d+\.\d+)/.exec(String(release.name || ''));
-            if (!found) continue;
-            const version = normalizeVersion(found[1]);
+            // Only a file named exactly Memora-x.y.z.apk counts. The Actions workflow
+            // publishes "Memora-<run number>.apk", so its builds can never be mistaken for
+            // a version and can never outrank a real release.
+            const canonical = /^memora-(\d+\.\d+\.\d+)\.apk$/i.exec(name);
+            if (!canonical) continue;
+            const version = normalizeVersion(canonical[1]);
             if (!version) continue;
             if (!best || versionNewer(version, best.version)) {
                 best = {

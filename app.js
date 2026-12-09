@@ -825,6 +825,26 @@ let installEventsWired = false;
 let lastUpdateState = { appBehind: false, serverBehind: false, latestVersion: '', notes: '', source: '' };
 let lastGithubApk = null;
 let githubCheckedAt = 0;
+const SNOOZE_KEY = 'memora_update_snooze';
+const SNOOZE_MS = 6 * 60 * 60 * 1000; // "استنى" hides the dot for six hours, not the update
+
+function readSnooze() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(SNOOZE_KEY) || 'null');
+        if (raw && raw.version && Number(raw.until) > Date.now()) return raw;
+    } catch (e) {}
+    return null;
+}
+
+function writeSnooze(version) {
+    try {
+        localStorage.setItem(SNOOZE_KEY, JSON.stringify({ version: String(version || ''), until: Date.now() + SNOOZE_MS }));
+    } catch (e) {}
+}
+
+function clearSnooze() {
+    try { localStorage.removeItem(SNOOZE_KEY); } catch (e) {}
+}
 
 function setUpdateDot(on) {
     if (!updateDot) return;
@@ -916,18 +936,15 @@ async function githubLatestApk() {
     if (!Array.isArray(list)) return null;
     let best = null;
     for (const release of list) {
-        if (!release || release.draft) continue;
-        const tag = String(release.tag_name || '');
+        if (!release || release.draft || release.prerelease) continue;
         for (const asset of (release.assets || [])) {
             const name = String(asset.name || '');
-            if (!/\.apk$/i.test(name)) continue;
-            // Only a real x.y.z counts. The repo's Actions workflow publishes builds as
-            // "Memora-<run number>.apk" with a "v<run number>" tag, and those must never be
-            // mistaken for a version, or they would outrank every real release.
-            const found = /(\d+\.\d+\.\d+)/.exec(name)
-                || /(\d+\.\d+\.\d+)/.exec(tag)
-                || /(\d+\.\d+\.\d+)/.exec(String(release.name || ''));
-            const version = found ? normalizeVersion(found[1]) : '';
+            // A release asset only counts when its file name is exactly Memora-x.y.z.apk.
+            // The repo's Actions workflow publishes "Memora-<run number>.apk", so its builds
+            // can never be mistaken for a version and can never outrank a real release.
+            const canonical = /^memora-(\d+\.\d+\.\d+)\.apk$/i.exec(name);
+            if (!canonical) continue;
+            const version = normalizeVersion(canonical[1]);
             if (!version) continue;
             if (!best || versionIsNewer(version, best.version)) {
                 const digest = String(asset.digest || '');
@@ -976,15 +993,19 @@ async function checkForUpdates(options) {
         try {
             const appInfo = (await fetchJson('/api/app/latest', 4000)) || {};
             if (appInfo && appInfo.ok && appInfo.latestVersion) {
-                server = {
-                    version: normalizeVersion(appInfo.latestVersion),
-                    url: appInfo.url || '',
-                    fileName: appInfo.fileName || 'Memora.apk',
-                    size: appInfo.size || 0,
-                    sha256: appInfo.sha256 || '',
-                    notes: String(appInfo.notes || ''),
-                    source: 'server'
-                };
+                const serverFile = String(appInfo.fileName || '');
+                const canonical = /^memora-(\d+\.\d+\.\d+)\.apk$/i.exec(serverFile);
+                if (canonical) {
+                    server = {
+                        version: normalizeVersion(canonical[1]),
+                        url: appInfo.url || '',
+                        fileName: serverFile,
+                        size: appInfo.size || 0,
+                        sha256: appInfo.sha256 || '',
+                        notes: String(appInfo.notes || ''),
+                        source: 'server'
+                    };
+                }
             }
         } catch (err) {}
         if (server && APP_VERSION && versionIsNewer(server.version, APP_VERSION)) {
@@ -1011,7 +1032,9 @@ async function checkForUpdates(options) {
             notes: latestApk ? String(latestApk.notes || serverNotes || '') : serverNotes,
             source: latestApk ? latestApk.source : ''
         };
-        setUpdateDot(lastUpdateState.appBehind || serverBehind);
+        const snooze = readSnooze();
+        const snoozed = Boolean(snooze && latestApk && snooze.version === latestApk.version);
+        setUpdateDot((lastUpdateState.appBehind && !snoozed) || serverBehind);
         showUpdateBanner(lastUpdateState);
         return lastUpdateState;
     } catch (err) {
@@ -1034,10 +1057,11 @@ function renderUpdateDialog(state) {
         }
         updateAction = 'install';
         if (updateActionBtn) {
-            updateActionBtn.textContent = 'نزّل وثبّت';
+            updateActionBtn.textContent = 'نزّل دلوقتي';
             updateActionBtn.classList.remove('hidden');
             updateActionBtn.disabled = false;
         }
+        if (updateCloseBtn) updateCloseBtn.textContent = 'استنى';
         return;
     }
     if (state && state.serverBehind) {
@@ -1049,12 +1073,14 @@ function renderUpdateDialog(state) {
             updateActionBtn.classList.remove('hidden');
             updateActionBtn.disabled = false;
         }
+        if (updateCloseBtn) updateCloseBtn.textContent = 'استنى';
         return;
     }
     updateAction = 'none';
     if (updateModalTitle) updateModalTitle.textContent = 'إنت على آخر إصدار';
     setUpdateStatus(`التطبيق v${APP_VERSION} — مفيش تحديث جديد دلوقتي.`);
     if (updateActionBtn) updateActionBtn.classList.add('hidden');
+    if (updateCloseBtn) updateCloseBtn.textContent = 'إغلاق';
 }
 
 async function openUpdateDialog() {
@@ -1174,7 +1200,13 @@ if (updateBtn) {
 }
 
 if (updateCloseBtn) {
-    updateCloseBtn.addEventListener('click', closeUpdateModal);
+    updateCloseBtn.addEventListener('click', () => {
+        if (lastUpdateState.appBehind && lastUpdateState.latestVersion) {
+            writeSnooze(lastUpdateState.latestVersion);
+            setUpdateDot(false);
+        }
+        closeUpdateModal();
+    });
 }
 
 if (updateModal) {
@@ -2603,6 +2635,11 @@ setInterval(() => {
 }, 30000);
 
 async function init() {
+    // A snooze only makes sense while that version is still ahead of us.
+    const pendingSnooze = readSnooze();
+    if (pendingSnooze && APP_VERSION && !versionIsNewer(pendingSnooze.version, APP_VERSION)) {
+        clearSnooze();
+    }
     checkForUpdates();
     setInterval(() => {
         if (document.hidden) return;
