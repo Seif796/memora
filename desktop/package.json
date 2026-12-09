@@ -1,0 +1,44 @@
+{
+  "name": "memora-desktop",
+  "productName": "Memora",
+  "version": "2.6.7",
+  "description": "Memora for Windows",
+  "main": "main.js",
+  "author": "Seif Hamza",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.seif796.memora.desktop",
+    "productName": "Memora",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "web/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "artifactName": "MemoraDesktop-${version}.exe",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "MemoraDesktop-${version}.exe"
+    },
+    "compression": "normal",
+    "electronLanguages": [
+      "en-US",
+      "ar"
+    ]
+  }
+}
