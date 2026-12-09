@@ -1,7 +1,7 @@
 {
   "name": "memora-desktop",
   "productName": "Memora",
-  "version": "2.6.7",
+  "version": "2.6.8",
   "description": "Memora for Windows",
   "main": "main.js",
   "author": "Seif Hamza",
@@ -21,6 +21,7 @@
     },
     "files": [
       "main.js",
+      "sha.js",
       "preload.js",
       "web/**/*",
       "package.json"

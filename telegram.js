@@ -11,6 +11,48 @@ const RX_SOURCE_FILE = path.join(__dirname, 'Secert', 'receive-source.txt');
 const crypto = require('node:crypto');
 // The APKs the app updates itself from live here, next to the server.
 const RELEASES_DIR = path.join(__dirname, 'releases');
+const BRANDING_DIR = path.join(__dirname, 'Secert', 'branding');
+const BRANDING_FILE = path.join(BRANDING_DIR, 'logo.png');
+
+// Settings the panel can flip live in Secert/.env, the same file the server reads.
+function readEnvFile() {
+    const file = path.join(__dirname, 'Secert', '.env');
+    const out = {};
+    try {
+        for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) continue;
+            const at = trimmed.indexOf('=');
+            if (at === -1) continue;
+            out[trimmed.slice(0, at).trim()] = trimmed.slice(at + 1).trim();
+        }
+    } catch {}
+    return out;
+}
+
+function writeEnvValue(key, value) {
+    const file = path.join(__dirname, 'Secert', '.env');
+    const lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split(/\r?\n/) : [];
+    const kept = lines.filter((line) => !new RegExp(`^\\s*${key}\\s*=`).test(line));
+    kept.push(`${key}=${value}`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, kept.join('\n'), 'utf8');
+    process.env[key] = String(value);
+}
+
+function saveBrandingImage(buffer) {
+    fs.mkdirSync(BRANDING_DIR, { recursive: true });
+    fs.writeFileSync(BRANDING_FILE, buffer);
+    return BRANDING_FILE;
+}
+
+function brandingStamp() {
+    try {
+        return String(fs.statSync(BRANDING_FILE).mtimeMs);
+    } catch {
+        return '';
+    }
+}
 const GH_REPO = 'Seif796/memora';
 
 let cachedChatId = process.env.TELEGRAM_CHAT_ID || (fs.existsSync(CHAT_ID_FILE) ? fs.readFileSync(CHAT_ID_FILE, 'utf8').trim() : '');
@@ -180,7 +222,10 @@ async function handleBotCommands() {
                     continue;
                 }
                 const payload = String(cb.data || '');
-                const [action, value] = payload.split(':');
+                // Keep the rest of the payload intact: some buttons carry two fields,
+                // like set:signup:on or deluser:yes:u2.
+                const [action, ...payloadRest] = payload.split(':');
+                const value = payloadRest.join(':');
 
                 try {
                     if (value && (action === 'approve' || action === 'deny')) {
@@ -220,6 +265,86 @@ async function handleBotCommands() {
                                 text: `Receive Source Selected: ${label}\nNow run 1-Start-Memora.bat (Option 2) on your laptop and press Enter to confirm.`
                             }).catch(() => {});
                         }
+                    } else if (action === 'brand' && value === 'reset') {
+                        try { fs.unlinkSync(BRANDING_FILE); } catch {}
+                        await tgRequest('answerCallbackQuery', { callback_query_id: cb.id, text: 'رجّعت الأصلي' }).catch(() => {});
+                        if (cb.message && cb.message.chat) {
+                            await tgRequest('editMessageText', {
+                                chat_id: cb.message.chat.id,
+                                message_id: cb.message.message_id,
+                                text: 'رجّعت اللوجو الأصلي.'
+                            }).catch(() => {});
+                        }
+                    } else if (action === 'set' && value) {
+                        const [key, state] = value.split(':');
+                        const on = state === 'on';
+                        if (key === 'signup') writeEnvValue('ALLOW_SIGNUP', on ? 'true' : 'false');
+                        if (key === 'otp') writeEnvValue('REQUIRE_OTP', on ? 'true' : 'false');
+                        const label = key === 'signup'
+                            ? (on ? 'الحسابات الجديدة مسموحة' : 'الحسابات الجديدة مقفولة')
+                            : (on ? 'كود التحقق مطلوب على تيليجرام' : 'كود التحقق مقفول');
+                        await tgRequest('answerCallbackQuery', { callback_query_id: cb.id, text: label }).catch(() => {});
+                        if (cb.message && cb.message.chat) {
+                            await tgRequest('editMessageText', {
+                                chat_id: cb.message.chat.id,
+                                message_id: cb.message.message_id,
+                                text: `تم: ${label}.`
+                            }).catch(() => {});
+                        }
+                    } else if (action === 'deluser' && value) {
+                        const [answer, id] = value.split(':');
+                        if (answer === 'yes' && id) {
+                            const data = db.readDb();
+                            const user = (data.users || []).find((u) => String(u.id) === String(id));
+                            data.users = (data.users || []).filter((u) => String(u.id) !== String(id));
+                            data.sessions = (data.sessions || []).filter((session) => String(session.userId) !== String(id));
+                            db.writeDb(data);
+                            await tgRequest('answerCallbackQuery', { callback_query_id: cb.id, text: 'اتمسح' }).catch(() => {});
+                            if (cb.message && cb.message.chat) {
+                                await tgRequest('editMessageText', {
+                                    chat_id: cb.message.chat.id,
+                                    message_id: cb.message.message_id,
+                                    text: user ? `اتمسح حساب ${user.username || user.email}.` : 'اتمسح.'
+                                }).catch(() => {});
+                            }
+                        } else {
+                            await tgRequest('answerCallbackQuery', { callback_query_id: cb.id, text: 'لغيت' }).catch(() => {});
+                            if (cb.message && cb.message.chat) {
+                                await tgRequest('editMessageText', {
+                                    chat_id: cb.message.chat.id,
+                                    message_id: cb.message.message_id,
+                                    text: 'لغيت المسح.'
+                                }).catch(() => {});
+                            }
+                        }
+                    } else if (action === 'release' && value) {
+                        const [answer, version] = value.split(':');
+                        const chatId = cb.message && cb.message.chat ? String(cb.message.chat.id) : '';
+                        await tgRequest('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
+                        if (answer !== 'yes' || !version) {
+                            if (chatId) await sendTelegramMessage('لغيت الإصدار.', chatId);
+                            continue;
+                        }
+                        const token = process.env.GITHUB_TOKEN || readEnvFile().GITHUB_TOKEN || '';
+                        if (!token) {
+                            if (chatId) await sendTelegramMessage('مفيش توكن جيتهاب في .env.', chatId);
+                            continue;
+                        }
+                        try {
+                            let notes = '';
+                            try { notes = JSON.parse(fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8')).notes || ''; } catch {}
+                            const res = await fetch(`https://api.github.com/repos/${GH_REPO}/releases`, {
+                                method: 'POST',
+                                headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ tag_name: `v${version}`, name: `Memora ${version}`, body: notes, target_commitish: 'main', draft: false, prerelease: false }),
+                                signal: AbortSignal.timeout(20000)
+                            });
+                            const data = await res.json();
+                            if (!res.ok) throw new Error(data && data.message ? data.message : `GitHub ${res.status}`);
+                            if (chatId) await sendTelegramMessage(`الإصدار v${version} اتعمل ✅\n${data.html_url}`, chatId);
+                        } catch (err) {
+                            if (chatId) await sendTelegramMessage(`مش قادر أعمل الإصدار: ${err.message}`, chatId);
+                        }
                     } else if (action === 'menu' && value) {
                         await tgRequest('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
                         const chatId = cb.message && cb.message.chat ? String(cb.message.chat.id) : '';
@@ -238,6 +363,34 @@ async function handleBotCommands() {
 
             const chatId = String(msg.chat.id);
             if (!(await ensureAuthorizedChat(chatId))) continue;
+
+            // A photo from the owner becomes the app's logo. Reversible with one tap.
+            if (msg.photo && msg.photo.length) {
+                const ownerChat = typeof isOwnerChat === 'function' ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+                if (!ownerChat) {
+                    await sendTelegramMessage('الصور للمالك بس.', chatId);
+                    continue;
+                }
+                try {
+                    const best = msg.photo[msg.photo.length - 1];
+                    const fileInfo = await tgRequest('getFile', { file_id: best.file_id });
+                    if (fileInfo && fileInfo.ok && fileInfo.result && fileInfo.result.file_path) {
+                        const fileUrl = `https://api.telegram.org/file/bot${getBotToken()}/${fileInfo.result.file_path}`;
+                        const dl = await fetch(fileUrl, { signal: AbortSignal.timeout(60000) });
+                        if (dl.ok) {
+                            saveBrandingImage(Buffer.from(await dl.arrayBuffer()));
+                            await sendTelegramMessage('اللوجو اتغيّر ✅ التطبيق هيعرضه من أول ما يفتح.', chatId, {
+                                reply_markup: { inline_keyboard: [[{ text: 'رجّع اللوجو الأصلي', callback_data: 'brand:reset' }]] }
+                            });
+                        } else {
+                            await sendTelegramMessage(`مش عارف أنزّل الصورة (${dl.status}).`, chatId);
+                        }
+                    }
+                } catch (err) {
+                    await sendTelegramMessage(`الصورة مرفوضة: ${err.message}`, chatId);
+                }
+                continue;
+            }
 
             // Save any document sent directly to the bot into Receive/
             if (msg.document && msg.document.file_id) {
@@ -515,11 +668,19 @@ async function runTextCommand(rawText, chatId) {
 
     if (cmd === '/start' || cmd === '/menu') {
         await sendTelegramMessage(
-            `Memora Bot Control Menu (Chat ID: ${chatId})\nText Commands:\n/addtask <title> - Add a task\n/done <number> - Mark task done\n/backup - Download DB backup\n/status - Server health & uptime\n/blocked - Blocked IPs\n/block <ip> [minutes] - Block an IP\n/unblock <number|all> - Unblock\n/unbind - Addresses bound to accounts\n/apk - Pull the newest APK from GitHub onto this phone\n\nOr just say: ارفع الأبديت`,
+            `Memora Bot Control Menu (Chat ID: ${chatId})\nText Commands:\n/addtask <title> - Add a task\n/done <number> - Mark task done\n/backup - Download DB backup\n/status - Server health & uptime\n/blocked - Blocked IPs\n/block <ip> [minutes] - Block an IP\n/unblock <number|all> - Unblock\n/unbind - Addresses bound to accounts\n/apk - Pull the newest APK from GitHub onto this phone\n/logo - Show or change the app logo (send a photo)\n/settings - Control panel: signup, OTP, logo, users, release\n/people - List accounts\n/deluser <email> - Delete an account (asks first)\n/release - Make a GitHub release (asks first)\n\nOr just say: ارفع الأبديت`,
             chatId,
             {
                 reply_markup: {
                     inline_keyboard: [
+                        [
+                            { text: 'لوحة التحكم', callback_data: 'menu:settings' },
+                            { text: 'اللوجو', callback_data: 'menu:logo' }
+                        ],
+                        [
+                            { text: 'المستخدمين', callback_data: 'menu:people' },
+                            { text: 'اعمل إصدار', callback_data: 'menu:release' }
+                        ],
                         [
                             { text: 'Stats', callback_data: 'menu:stats' },
                             { text: 'Tasks', callback_data: 'menu:tasks' }
@@ -882,6 +1043,78 @@ async function runTextCommand(rawText, chatId) {
             `Memora Stats:\nUsers: ${store.users.length}\nTasks: ${store.tasks.length} (${doneCount} done)`,
             chatId
         );
+    } else if (cmd === '/logo') {
+        if (!ownChat) return await sendTelegramMessage('الأمر ده للمالك بس.', chatId);
+        if (/reset|default|الأصلي|الاصلي|امسح/.test(arg)) {
+            try { fs.unlinkSync(BRANDING_FILE); } catch {}
+            return await sendTelegramMessage('رجّعت اللوجو الأصلي.', chatId);
+        }
+        const has = fs.existsSync(BRANDING_FILE);
+        const caption = has
+            ? 'ده اللوجو الحالي. ابعت أي صورة وأنا أبدّلها على طول.'
+            : 'ده اللوجو الأصلي. ابعت صورة وأنا أبدّلها على طول.';
+        if (has) {
+            try {
+                await tgRequest('sendPhoto', { chat_id: chatId, photo: BRANDING_FILE, caption });
+                return;
+            } catch {}
+        }
+        return await sendTelegramMessage(caption, chatId, has ? {
+            reply_markup: { inline_keyboard: [[{ text: 'رجّع الأصلي', callback_data: 'brand:reset' }]] }
+        } : undefined);
+    } else if (cmd === '/settings' || cmd === '/panel') {
+        if (!ownChat) return await sendTelegramMessage('الأمر ده للمالك بس.', chatId);
+        const env = readEnvFile();
+        const signup = String(process.env.ALLOW_SIGNUP || env.ALLOW_SIGNUP || 'false') === 'true';
+        const otp = String(process.env.REQUIRE_OTP || env.REQUIRE_OTP || 'false') === 'true';
+        const branding = fs.existsSync(BRANDING_FILE) ? 'لوجو مخصص' : 'اللوجو الأصلي';
+        return await sendTelegramMessage(
+            `لوحة التحكم\nالحسابات الجديدة: ${signup ? 'مسموحة' : 'مقفولة'}\nكود التحقق على تيليجرام: ${otp ? 'مطلوب' : 'مقفول'}\nاللوجو: ${branding}\nالسيرفر: v${currentPublishedVersion()}`,
+            chatId,
+            {
+                reply_markup: {
+                    inline_keyboard: [
+                        [{ text: signup ? 'اقفل الحسابات الجديدة' : 'اسمح بحسابات جديدة', callback_data: signup ? 'set:signup:off' : 'set:signup:on' }],
+                        [{ text: otp ? 'اقفل كود التحقق' : 'اطلب كود تحقق', callback_data: otp ? 'set:otp:off' : 'set:otp:on' }],
+                        [{ text: 'اللوجو', callback_data: 'menu:logo' }, { text: 'المستخدمين', callback_data: 'menu:people' }],
+                        [{ text: 'حدّث السيرفر', callback_data: 'menu:update' }, { text: 'اعمل إصدار', callback_data: 'menu:release' }]
+                    ]
+                }
+            }
+        );
+    } else if (cmd === '/people' || cmd === '/users') {
+        if (!ownChat) return await sendTelegramMessage('الأمر ده للمالك بس.', chatId);
+        const users = store.users || [];
+        if (!users.length) return await sendTelegramMessage('مفيش حسابات لسه.', chatId);
+        const lines = users.slice(0, 25).map((u, i) => `${i + 1}. ${u.username || u.email}${u.role === 'owner' || u.role === 'admin' ? ' (مالك)' : ''}${u.tgChatId ? ' • تيليجرام' : ''}`);
+        return await sendTelegramMessage(`الحسابات (${users.length}):\n${lines.join('\n')}\n\nعشان تمسح حساب: /deluser <الإيميل>`, chatId);
+    } else if (cmd === '/deluser') {
+        if (!ownChat) return await sendTelegramMessage('الأمر ده للمالك بس.', chatId);
+        const wanted = arg.trim().toLowerCase();
+        const user = (store.users || []).find((u) => String(u.email || '').toLowerCase() === wanted || String(u.username || '').toLowerCase() === wanted);
+        if (!user) return await sendTelegramMessage('مفيش حساب بالاسم ده.', chatId);
+        return await sendTelegramMessage(`متأكد تمسح حساب ${user.username || user.email}؟ المهام بتاعته هتفضل على السيرفر.`, chatId, {
+            reply_markup: { inline_keyboard: [[
+                { text: 'امسح', callback_data: `deluser:yes:${user.id}` },
+                { text: 'لا', callback_data: 'deluser:no:' }
+            ]] }
+        });
+    } else if (cmd === '/release') {
+        if (!ownChat) return await sendTelegramMessage('الأمر ده للمالك بس.', chatId);
+        const token = process.env.GITHUB_TOKEN || readEnvFile().GITHUB_TOKEN || '';
+        const version = currentPublishedVersion();
+        if (!token) {
+            return await sendTelegramMessage(
+                'عشان أعمل إصدار على جيتهاب من هنا، محتاج توكن. حطّه مرة واحدة في ~/memora/Secert/.env بالسطر ده:\nGITHUB_TOKEN=...\nوبعدها /release هيشتغل.',
+                chatId
+            );
+        }
+        return await sendTelegramMessage(`أعمل إصدار v${version} على جيتهاب دلوقتي؟`, chatId, {
+            reply_markup: { inline_keyboard: [[
+                { text: 'اعمل الإصدار', callback_data: `release:yes:${version}` },
+                { text: 'لا', callback_data: 'release:no:' }
+            ]] }
+        });
     } else if (cmd === '/tasks') {
         if (store.tasks.length === 0) {
             await sendTelegramMessage('No tasks yet.', chatId);

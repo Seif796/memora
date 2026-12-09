@@ -15,6 +15,9 @@ if (urlParams.has('backup')) {
     else localStorage.removeItem(BACKUP_URL_KEY);
 }
 const API_BASE = localStorage.getItem(API_URL_KEY) || '';
+// Set by the Windows shell. The desktop app has no in-page update path: a new build is a
+// whole new exe, and the shell downloads and swaps it.
+const DESKTOP = Boolean(window.memoraDesktop && window.memoraDesktop.isDesktop);
 const BACKUP_BASE = localStorage.getItem(BACKUP_URL_KEY) || '';
 
 function getServerList() {
@@ -874,6 +877,20 @@ function showAppView(user) {
 //      be downloaded and installed by Android. Nothing inside the page can install it.
 const APP_VERSION = String(window.MEMORA_APP_VERSION || '').trim();
 if (appVersionChip && APP_VERSION) appVersionChip.textContent = `v${APP_VERSION}`;
+if (appVersionChip && APP_VERSION) appVersionChip.textContent = `v${APP_VERSION}`;
+
+// A logo the owner set from the Telegram panel lives on the server. If there is one, use it;
+// if not, the one packed inside the app stays.
+(function () {
+    const logo = document.getElementById('brand-logo');
+    if (!logo) return;
+    const base = (localStorage.getItem(API_URL_KEY) || '').replace(/\/+$/, '');
+    if (!base) return;
+    const probe = new Image();
+    probe.onload = () => { logo.src = probe.src; logo.classList.remove('hidden'); };
+    probe.onerror = () => {};
+    probe.src = `${base}/api/branding/logo.png?t=${Date.now()}`;
+})();
 
 // The background update check lives in the APK, not in this page. Tell the native side which
 // version is running (after an in-app update that is newer than the APK) and remember
@@ -1140,6 +1157,31 @@ async function checkForUpdates(options) {
     if (updateCheckBusy) return lastUpdateState;
     updateCheckBusy = true;
     const force = Boolean(options && options.force);
+    if (DESKTOP) {
+        try {
+            const info = await window.memoraDesktop.check();
+            const newer = Boolean(info && info.latestVersion && APP_VERSION && versionIsNewer(info.latestVersion, APP_VERSION));
+            latestApk = newer
+                ? { version: info.latestVersion, kind: 'desktop', source: 'server', notes: String(info.notes || ''), size: 0, url: '' }
+                : null;
+            lastUpdateState = {
+                appBehind: newer,
+                serverBehind: false,
+                latestVersion: newer ? info.latestVersion : (info && info.latestVersion) || '',
+                notes: latestApk ? latestApk.notes : '',
+                source: 'server'
+            };
+            setUpdatePill(newer);
+            setUpdateDot(false);
+            showUpdateBanner(lastUpdateState);
+            return lastUpdateState;
+        } catch (err) {
+            lastUpdateState = { appBehind: false, serverBehind: false, latestVersion: '', notes: '', source: '' };
+            return lastUpdateState;
+        } finally {
+            updateCheckBusy = false;
+        }
+    }
     try {
         let github = lastGithubApk;
         if (force || !githubCheckedAt || (Date.now() - githubCheckedAt > GITHUB_RECHECK_MS)) {
@@ -1237,7 +1279,12 @@ function renderUpdateDialog(state) {
             updateModalNotes.textContent = state.notes;
             updateModalNotes.classList.remove('hidden');
         }
-        updateAction = latestApk && latestApk.kind === 'ota' ? 'ota' : 'install';
+        updateAction = latestApk && latestApk.kind === 'desktop'
+            ? 'desktop'
+            : (latestApk && latestApk.kind === 'ota' ? 'ota' : 'install');
+        if (updateAction === 'desktop' && updateActionBtn) {
+            updateActionBtn.textContent = 'نزّل وحدّث';
+        }
         if (updateAction === 'ota' && nativeMemoraInstall()) {
             hasBackgroundCheck().then((enabled) => {
                 if (enabled || !updateModalNotes) return;
@@ -1247,7 +1294,9 @@ function renderUpdateDialog(state) {
             });
         }
         if (updateActionBtn) {
-            updateActionBtn.textContent = updateAction === 'ota' ? 'نزّل التحديث' : 'نزّل دلوقتي';
+            updateActionBtn.textContent = updateAction === 'desktop'
+                ? 'نزّل وحدّث'
+                : (updateAction === 'ota' ? 'نزّل التحديث' : 'نزّل دلوقتي');
             updateActionBtn.classList.remove('hidden');
             updateActionBtn.disabled = false;
         }
@@ -1415,6 +1464,33 @@ async function fetchBundleFiles(tag, version) {
     return files;
 }
 
+async function startDesktopUpdate() {
+    if (!latestApk || latestApk.kind !== 'desktop' || !DESKTOP) return;
+    if (updateActionBtn) {
+        updateActionBtn.classList.add('hidden');
+        updateActionBtn.disabled = true;
+    }
+    showProgressBar(true);
+    setProgress(5);
+    setUpdateStatus('بينزّل نسخة ويندوز الجديدة…');
+    try {
+        const result = await window.memoraDesktop.install(latestApk.version);
+        if (!result || !result.ok) throw new Error((result && result.error) || 'مش قادر أنزّل التحديث');
+        setProgress(100);
+        setUpdateStatus('خلص. التطبيق هيقفل ويفتح على النسخة الجديدة.');
+        updateAction = 'none';
+    } catch (err) {
+        setUpdateStatus(`مش قادر أنزّل التحديث: ${err.message || err}`, true);
+        showProgressBar(false);
+        updateAction = 'desktop';
+        if (updateActionBtn) {
+            updateActionBtn.textContent = 'جرّب تاني';
+            updateActionBtn.classList.remove('hidden');
+            updateActionBtn.disabled = false;
+        }
+    }
+}
+
 async function startOtaUpdate() {
     if (!latestApk || latestApk.kind !== 'ota') return;
     if (!window.MemoraOta || typeof window.MemoraOta.install !== 'function') {
@@ -1494,6 +1570,7 @@ if (updateModal) {
 if (updateActionBtn) {
     updateActionBtn.addEventListener('click', () => {
         if (updateAction === 'install') return startAppInstall();
+        if (updateAction === 'desktop') return startDesktopUpdate();
         if (updateAction === 'ota') return startOtaUpdate();
         if (updateAction === 'ota-restart') {
             if (window.MemoraOta) window.MemoraOta.restart();

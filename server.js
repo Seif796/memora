@@ -823,6 +823,24 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
+    // The logo the owner sets from the Telegram panel. Public on purpose: the app asks for
+    // it before anyone signs in, and it falls back to the one packed inside the app.
+    if (req.method === 'GET' && pathname === '/api/branding/logo.png') {
+        const file = path.join(__dirname, 'Secert', 'branding', 'logo.png');
+        try {
+            const stat = fs.statSync(file);
+            res.writeHead(200, {
+                'Content-Type': 'image/png',
+                'Content-Length': stat.size,
+                'Cache-Control': 'no-cache',
+                'Access-Control-Allow-Origin': '*'
+            });
+            return fs.createReadStream(file).pipe(res);
+        } catch {
+            return sendJson(res, 404, { error: 'No custom logo' });
+        }
+    }
+
     if (req.method === 'GET' && pathname === '/api/health') {
         return sendJson(res, 200, { ok: true, port: PORT, version: getLocalVersion().version });
     }

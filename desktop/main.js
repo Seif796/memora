@@ -7,6 +7,7 @@ const os = require('node:os');
 const https = require('node:https');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
+const { parseSha, verifyFile } = require('./sha');
 
 const APP_VERSION = app.getVersion();
 const REPO = 'Seif796/memora';
@@ -70,6 +71,34 @@ async function getJson(url) {
     let body = '';
     for await (const chunk of res) body += chunk;
     return JSON.parse(body);
+}
+
+async function getText(url) {
+    const res = await request(url);
+    if (res.statusCode !== 200) {
+        res.resume();
+        throw new Error('HTTP ' + res.statusCode);
+    }
+    let body = '';
+    for await (const chunk of res) body += chunk;
+    return body;
+}
+
+// The published fingerprint of an exe. The release carries a .sha256 file next to the
+// exe; version.json on the server carries the same value as a second source.
+async function expectedDesktopSha(version) {
+    try {
+        const text = await getText(`https://github.com/${REPO}/releases/download/v${version}/MemoraDesktop-${version}.exe.sha256`);
+        const found = parseSha(text);
+        if (found) return found;
+    } catch (err) {}
+    for (const base of serverList()) {
+        try {
+            const info = await getJson(base + '/api/update/check');
+            if (info && info.desktopSha256) return String(info.desktopSha256).trim().toLowerCase();
+        } catch (err) {}
+    }
+    return '';
 }
 
 function newer(candidate, current) {
@@ -257,6 +286,19 @@ ipcMain.handle('memora:install', async (event, version) => {
     try {
         const file = path.join(os.tmpdir(), `MemoraDesktop-${version}.exe`);
         await downloadTo(desktopAssetUrl(version), file);
+        // Never replace this exe with a file whose fingerprint does not match the one
+        // published for that version.
+        const expected = await expectedDesktopSha(version);
+        const check = await verifyFile(file, expected);
+        if (!check.ok) {
+            try { fs.unlinkSync(file); } catch (err) {}
+            return {
+                ok: false,
+                error: check.reason === 'missing'
+                    ? 'مفيش بصمة منشورة للملف ده، مش هثبّته.'
+                    : 'الملف اللي نزل مش مطابق للبصمة، اترفض.'
+            };
+        }
         swapAndRestart(file);
         setTimeout(() => app.quit(), 400);
         return { ok: true };
