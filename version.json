@@ -2,7 +2,7 @@
   "version": "2.6.10",
   "notes": "تطبيق ويندوز بقى يثبّت نفسه أول مرة ويحط شورت كات على الديسكتوب. ولوحة التحكم على تيليجرام فيها الإنفيت واللوجو والحسابات.",
   "desktopVersion": "2.6.10",
-  "desktopSha256": "6e3fbe1aef739795492b02d4f7625bb880cc8978adf6adbb6bf62d53b8666dc8",
+  "desktopSha256": "fec2e682cdcf6fdd136121c9109e1b21093d908c84b6ee63847e76ed6b3e6217",
   "controlVersion": "1.0.0",
-  "controlSha256": "5878995f79b27dd285dcdaeab7eecefccaf5258a2e87cb2981198a5a8855d984"
+  "controlSha256": "6f32d66a0979440d6e50aedb5dc8861d3d412bb34a395b59d06553d2a434fe5a"
 }
