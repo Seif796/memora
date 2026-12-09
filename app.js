@@ -936,6 +936,11 @@ function normalizeVersion(value) {
 }
 
 // Newest APK asset across the repo's releases. Nothing about this touches his server.
+// The files that make up the interface. They are fetched straight from the repo at the
+// release's tag, which GitHub serves with CORS open, so the page can replace itself.
+const WEB_FILES = ['index.html', 'app.js', 'index.css'];
+const RAW_BASE = 'https://raw.githubusercontent.com/Seif796/memora';
+
 async function githubLatestApk() {
     const res = await fetchWithTimeout(GITHUB_API, {
         headers: { Accept: 'application/vnd.github+json' }
@@ -943,9 +948,13 @@ async function githubLatestApk() {
     if (!res || !res.ok) return { ok: false, best: null };
     const list = await res.json();
     if (!Array.isArray(list)) return { ok: false, best: null };
+    const canOta = !!(window.MemoraOta && typeof window.MemoraOta.install === 'function');
     let best = null;
     for (const release of list) {
         if (!release || release.draft || release.prerelease) continue;
+        const tag = String(release.tag_name || '');
+        const tagVersion = normalizeVersion((/^v?(\d+\.\d+\.\d+)$/i.exec(tag) || [])[1] || '');
+        let apk = null;
         for (const asset of (release.assets || [])) {
             const name = String(asset.name || '');
             // A release asset only counts when its file name is exactly Memora-x.y.z.apk.
@@ -955,19 +964,41 @@ async function githubLatestApk() {
             if (!canonical) continue;
             const version = normalizeVersion(canonical[1]);
             if (!version) continue;
-            if (!best || versionIsNewer(version, best.version)) {
-                const digest = String(asset.digest || '');
-                best = {
+            const digest = String(asset.digest || '');
+            if (!apk || versionIsNewer(version, apk.version)) {
+                apk = {
                     version,
                     url: asset.browser_download_url,
                     fileName: name,
                     size: asset.size || 0,
                     sha256: digest.startsWith('sha256:') ? digest.slice(7) : '',
                     notes: String(release.body || release.name || '').slice(0, 600),
-                    source: 'github'
+                    source: 'github',
+                    kind: 'apk'
                 };
             }
         }
+        const version = tagVersion || (apk && apk.version) || '';
+        if (!version) continue;
+        // An interface update needs no installer: the new files are fetched from the tag
+        // itself and swapped in. A build without the in-app update engine takes the APK.
+        const candidate = canOta
+            ? {
+                version,
+                tag,
+                url: `${RAW_BASE}/${tag}/`,
+                fileName: `Memora-web-${version}.json`,
+                size: 0,
+                sha256: '',
+                notes: String(release.body || release.name || '').slice(0, 600),
+                source: 'github',
+                kind: 'ota',
+                apkUrl: apk ? apk.url : '',
+                apkFile: apk ? apk.fileName : ''
+            }
+            : apk;
+        if (!candidate) continue;
+        if (!best || versionIsNewer(candidate.version, best.version)) best = candidate;
     }
     return { ok: true, best };
 }
@@ -1015,7 +1046,8 @@ async function checkForUpdates(options) {
                         size: appInfo.size || 0,
                         sha256: appInfo.sha256 || '',
                         notes: String(appInfo.notes || ''),
-                        source: 'server'
+                        source: 'server',
+                        kind: 'apk'
                     };
                 }
             }
@@ -1064,16 +1096,20 @@ function renderUpdateDialog(state) {
     if (updateSpinner) updateSpinner.classList.add('hidden');
     if (state && state.appBehind) {
         if (updateModalTitle) updateModalTitle.textContent = `فيه تحديث جديد v${state.latestVersion}`;
-        setUpdateStatus(state.source === 'github'
-            ? `عندك v${APP_VERSION}، والجديد v${state.latestVersion} على جيتهاب.`
-            : `عندك v${APP_VERSION}، والجديد v${state.latestVersion} على السيرفر.`);
+        if (latestApk && latestApk.kind === 'ota') {
+            setUpdateStatus(`عندك v${APP_VERSION}، والجديد v${state.latestVersion}. التحديث ده بيتنزّل جوه التطبيق نفسه، مش محتاج تسطّب أي APK.`);
+        } else {
+            setUpdateStatus(state.source === 'github'
+                ? `عندك v${APP_VERSION}، والجديد v${state.latestVersion} على جيتهاب.`
+                : `عندك v${APP_VERSION}، والجديد v${state.latestVersion} على السيرفر.`);
+        }
         if (state.notes && updateModalNotes) {
             updateModalNotes.textContent = state.notes;
             updateModalNotes.classList.remove('hidden');
         }
-        updateAction = 'install';
+        updateAction = latestApk && latestApk.kind === 'ota' ? 'ota' : 'install';
         if (updateActionBtn) {
-            updateActionBtn.textContent = 'نزّل دلوقتي';
+            updateActionBtn.textContent = updateAction === 'ota' ? 'نزّل التحديث' : 'نزّل دلوقتي';
             updateActionBtn.classList.remove('hidden');
             updateActionBtn.disabled = false;
         }
@@ -1143,6 +1179,7 @@ function wireInstallEvents() {
         } else if (state === 'error') {
             setUpdateStatus(String((data && data.message) || 'حصلت مشكلة في التنزيل.'), true);
             showProgressBar(false);
+            if (updateAction === 'ota') return;
             updateAction = 'install';
             if (updateActionBtn) {
                 updateActionBtn.textContent = 'جرّب تاني';
@@ -1197,6 +1234,90 @@ async function startAppInstall() {
     }
 }
 
+// The in-app update: index.html, app.js and index.css come down from the repo at the
+// release's tag and replace the running interface. No Android installer is involved.
+async function fetchTextSmart(url) {
+    try {
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res || !res.ok) throw new Error(`جيتهاب رد ${res ? res.status : 'بمشكلة'}`);
+        return { text: await res.text(), total: Number(res.headers.get('content-length') || 0), res };
+    } catch (err) {
+        // A WebView that will not hand the page the file can still get it natively.
+        const installer = nativeInstaller();
+        if (!installer || typeof installer.fetchText !== 'function') throw err;
+        wireInstallEvents();
+        const answer = await installer.fetchText({ url });
+        const text = String((answer && (answer.text || answer.data)) || '');
+        if (!text) throw err;
+        return { text, total: text.length, res: null };
+    }
+}
+
+async function fetchBundleFiles(tag, version) {
+    const base = `${RAW_BASE}/${tag}/`;
+    const files = {};
+    const html = await fetchTextSmart(base + 'index.html');
+    if (!html.text || html.text.length < 200) throw new Error('ملفات التحديث مش موجودة على جيتهاب');
+    // The tag must really carry this version, or we would be installing someone else's files.
+    const stamp = new RegExp(`MEMORA_APP_VERSION = "${version.replace(/\./g, '\\.')}"`);
+    if (!stamp.test(html.text)) throw new Error('نسخة الملفات مش مطابقة للتحديث');
+    files['index.html'] = html.text;
+
+    const htmlSize = html.text.length;
+    setProgress(10);
+    const wanted = ['app.js', 'index.css'];
+    const answers = await Promise.all(wanted.map((name) => fetchTextSmart(base + name)));
+    let total = htmlSize;
+    answers.forEach((a, i) => {
+        if (!a.text || a.text.length < 50) throw new Error(`ملف ${wanted[i]} مش موجود في التحديث`);
+        files[wanted[i]] = a.text;
+        total += a.total || a.text.length;
+    });
+    setProgress(90);
+    return files;
+}
+
+async function startOtaUpdate() {
+    if (!latestApk || latestApk.kind !== 'ota') return;
+    if (!window.MemoraOta || typeof window.MemoraOta.install !== 'function') {
+        setUpdateStatus('التحديث الجوّاني مش متاح في النسخة دي.', true);
+        return;
+    }
+    if (updateActionBtn) {
+        updateActionBtn.classList.add('hidden');
+        updateActionBtn.disabled = true;
+    }
+    showProgressBar(true);
+    setProgress(0);
+    setUpdateStatus('بينزّل ملفات التحديث…');
+    try {
+        const version = latestApk.version;
+        const files = await fetchBundleFiles(latestApk.tag || `v${version}`, version);
+        setProgress(95);
+        setUpdateStatus('بيركّب التحديث…');
+        if (!window.MemoraOta.install({ version, files, notes: latestApk.notes })) {
+            throw new Error('مش قادر يخزّن التحديث على الموبايل');
+        }
+        setProgress(100);
+        setUpdateStatus(`خلص. النسخة v${version} جاهزة — دوس شغّلها وهتلاقي التطبيق عليها.`);
+        updateAction = 'ota-restart';
+        if (updateActionBtn) {
+            updateActionBtn.textContent = 'شغّل النسخة الجديدة';
+            updateActionBtn.classList.remove('hidden');
+            updateActionBtn.disabled = false;
+        }
+    } catch (err) {
+        setUpdateStatus(`مش قادر أنزّل التحديث: ${err.message || err}`, true);
+        showProgressBar(false);
+        updateAction = 'ota';
+        if (updateActionBtn) {
+            updateActionBtn.textContent = 'جرّب تاني';
+            updateActionBtn.classList.remove('hidden');
+            updateActionBtn.disabled = false;
+        }
+    }
+}
+
 async function applyServerUpdate() {
     applyUpdateBtn.disabled = true;
     applyUpdateBtn.textContent = 'Updating...';
@@ -1235,6 +1356,11 @@ if (updateModal) {
 if (updateActionBtn) {
     updateActionBtn.addEventListener('click', () => {
         if (updateAction === 'install') return startAppInstall();
+        if (updateAction === 'ota') return startOtaUpdate();
+        if (updateAction === 'ota-restart') {
+            if (window.MemoraOta) window.MemoraOta.restart();
+            return;
+        }
         if (updateAction === 'permission') {
             const installer = nativeInstaller();
             if (installer && typeof installer.openInstallSettings === 'function') {
@@ -2715,3 +2841,7 @@ if (guestBtn) {
 }
 
 init();
+
+// boot.js watches this: if it never appears, the bundle that was just applied is rolled
+// back on the next start.
+window.__memoraBooted = true;
