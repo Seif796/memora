@@ -7,8 +7,8 @@
     <link rel="icon" type="image/png" href="favicon.png">
     <link rel="apple-touch-icon" href="favicon.png">
     <link rel="manifest" href="manifest.json">
-    <script>window.MEMORA_APP_VERSION = "2.6.2";</script>
-    <link rel="stylesheet" href="index.css?v=27">
+    <script>window.MEMORA_APP_VERSION = "2.6.3";</script>
+    <link rel="stylesheet" href="index.css?v=28">
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 </head>
 <body>
@@ -60,9 +60,18 @@
         <!-- Auth View (Log In / Sign Up) -->
         <section id="auth-view" class="auth-card card-surface">
             <div class="auth-guest">
-                <p class="auth-guest-text" id="auth-guest-text" dir="auto">سجّل دخول عشان تحمّل مهامك، أو اتفرّج كضيف ومهامك تفضل على الموبايل ده بس.</p>
-                <button type="button" id="guest-btn" class="btn-primary">كمّل كضيف</button>
-                <p class="auth-or"><span>أو سجّل دخول</span></p>
+                <div id="guest-intro">
+                    <p class="auth-guest-text" id="auth-guest-text" dir="auto">سجّل دخول عشان تحمّل مهامك، أو اتفرّج كضيف ومهامك تفضل على الموبايل ده بس.</p>
+                    <button type="button" id="guest-btn" class="btn-primary">كمّل كضيف</button>
+                </div>
+                <form id="guest-name-form" class="auth-form guest-name-form hidden">
+                    <p class="auth-guest-text" dir="auto">اكتب اسمك عشان ندخّلك.</p>
+                    <input id="guest-name-input" type="text" placeholder="اسمك" dir="auto" maxlength="24" autocomplete="nickname">
+                    <p id="guest-name-error" class="auth-error hidden" dir="auto"></p>
+                    <button type="submit" class="btn-primary">يلا بينا</button>
+                    <button type="button" id="guest-name-cancel" class="btn-secondary">رجوع</button>
+                </form>
+                <p class="auth-or" id="auth-or-line"><span>أو سجّل دخول</span></p>
             </div>
 
             <div class="auth-tabs">

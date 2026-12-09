@@ -1754,3 +1754,15 @@ body.light .update-btn.has-update {
     color: #15803d;
 }
 
+
+/* the guest name step, inside the sign-in card */
+.guest-name-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.guest-name-form .btn-primary,
+.guest-name-form .btn-secondary {
+    width: 100%;
+}

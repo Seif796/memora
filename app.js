@@ -136,6 +136,12 @@ const statsProgressFill = document.getElementById('stats-progress-fill');
 const moreOptionsBtn = document.getElementById('more-options-btn');
 const moreOptions = document.getElementById('more-options');
 const guestBtn = document.getElementById('guest-btn');
+const guestIntro = document.getElementById('guest-intro');
+const guestNameForm = document.getElementById('guest-name-form');
+const guestNameInput = document.getElementById('guest-name-input');
+const guestNameError = document.getElementById('guest-name-error');
+const guestNameCancel = document.getElementById('guest-name-cancel');
+const authOrLine = document.getElementById('auth-or-line');
 const authGuestText = document.getElementById('auth-guest-text');
 const authTabsContainer = document.querySelector('.auth-tabs');
 const authTabs = document.querySelectorAll('.auth-tab');
@@ -388,7 +394,7 @@ function guestApi(path, options = {}) {
     const body = options.body ? JSON.parse(options.body) : {};
 
     if (path === '/api/auth/me') {
-        return { user: { id: 'guest', username: 'ضيف', role: 'guest' } };
+        return { user: { id: 'guest', username: guestName() || 'ضيف', role: 'guest' } };
     }
 
     if (path === '/api/tasks' && method === 'GET') {
@@ -714,15 +720,54 @@ function markSignedIn() {
     if (signoutBtn) signoutBtn.textContent = 'خروج';
 }
 
-function continueAsGuest() {
+const GUEST_NAME_KEY = 'memora_guest_name';
+
+function guestName() {
+    try { return String(localStorage.getItem(GUEST_NAME_KEY) || '').trim(); } catch (e) { return ''; }
+}
+
+function continueAsGuest(name) {
     guestMode = true;
     tasks = guestTasks();
-    showAppView({ id: 'guest', username: 'ضيف', role: 'guest' });
+    const who = String(name || guestName() || '').trim() || 'ضيف';
+    showAppView({ id: 'guest', username: who, role: 'guest' });
     if (signoutBtn) signoutBtn.textContent = 'دخول';
     renderTasks();
     updateStats();
     requestPermissions();
-    showBanner('إنت بتتفرّج كضيف. مهامك بتفضل على الموبايل ده.');
+    showBanner('إنت بتتفرّج كضيف يا ' + who + '. مهامك بتفضل على الموبايل ده.');
+}
+
+// "كمّل كضيف" asks for a name first, and then he is straight in: no sign-in wall.
+function openGuestName() {
+    if (guestIntro) guestIntro.classList.add('hidden');
+    if (authOrLine) authOrLine.classList.add('hidden');
+    if (guestNameForm) guestNameForm.classList.remove('hidden');
+    if (guestNameError) guestNameError.classList.add('hidden');
+    if (guestNameInput) {
+        guestNameInput.value = guestName();
+        setTimeout(() => { try { guestNameInput.focus(); } catch (e) {} }, 60);
+    }
+}
+
+function closeGuestName() {
+    if (guestNameForm) guestNameForm.classList.add('hidden');
+    if (guestIntro) guestIntro.classList.remove('hidden');
+    if (authOrLine) authOrLine.classList.remove('hidden');
+}
+
+function submitGuestName() {
+    const typed = guestNameInput ? String(guestNameInput.value || '').trim() : '';
+    if (!typed) {
+        if (guestNameError) {
+            guestNameError.textContent = 'اكتب اسمك الأول.';
+            guestNameError.classList.remove('hidden');
+        }
+        return;
+    }
+    try { localStorage.setItem(GUEST_NAME_KEY, typed.slice(0, 24)); } catch (e) {}
+    closeGuestName();
+    continueAsGuest(typed);
 }
 
 function showAuthView() {
@@ -2862,7 +2907,18 @@ async function init() {
 }
 
 if (guestBtn) {
-    guestBtn.addEventListener('click', continueAsGuest);
+    guestBtn.addEventListener('click', openGuestName);
+}
+
+if (guestNameForm) {
+    guestNameForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        submitGuestName();
+    });
+}
+
+if (guestNameCancel) {
+    guestNameCancel.addEventListener('click', closeGuestName);
 }
 
 init();
