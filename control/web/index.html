@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memora Control</title>
+<style>
+  :root { --bg:#0b1017; --card:#131b25; --line:#22303f; --text:#e8f0f8; --dim:#8ea3b8; --accent:#35b6f0; --danger:#ff6b6b; --ok:#4ad295; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:"Segoe UI",Tahoma,sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:5; }
+  header h1 { font-size:1rem; margin:0; font-weight:600; }
+  .pill { font-size:.75rem; padding:3px 9px; border-radius:999px; border:1px solid var(--line); color:var(--dim); }
+  .pill.ok { color:var(--ok); border-color:#1f4c3a; }
+  main { padding:16px 18px 40px; display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  h2 { font-size:.92rem; margin:0 0 10px; font-weight:600; }
+  input, button, select { font-family:inherit; font-size:.86rem; }
+  input { width:100%; padding:9px 11px; border-radius:9px; border:1px solid var(--line); background:#0f1620; color:var(--text); margin-bottom:8px; }
+  button { padding:8px 12px; border-radius:9px; border:1px solid var(--line); background:#182333; color:var(--text); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#04121c; font-weight:600; }
+  button.danger { background:#2a1518; border-color:#54232a; color:var(--danger); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .row > * { flex:0 0 auto; }
+  .row input { flex:1 1 120px; margin:0; }
+  ul { list-style:none; margin:8px 0 0; padding:0; display:grid; gap:6px; }
+  li { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 9px; border:1px solid var(--line); border-radius:9px; font-size:.82rem; }
+  .muted { color:var(--dim); font-size:.78rem; }
+  .hidden { display:none !important; }
+  #login { max-width:360px; margin:12vh auto; }
+  #msg { font-size:.8rem; min-height:1.1rem; color:var(--dim); }
+  .err { color:var(--danger); }
+  .ok { color:var(--ok); }
+  .logo-preview { width:56px; height:56px; border-radius:12px; border:1px solid var(--line); object-fit:cover; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Memora Control</h1>
+  <span class="pill" id="verPill">…</span>
+  <span class="pill" id="serverPill">مش متصل</span>
+  <span style="flex:1"></span>
+  <button id="signOut" class="hidden">خروج</button>
+</header>
+
+<section id="login">
+  <h2>دخول المالك</h2>
+  <input id="loginServer" placeholder="عنوان السيرفر (http://127.0.0.1:3000)">
+  <input id="loginEmail" type="email" placeholder="الإيميل" autocomplete="username">
+  <input id="loginPass" type="password" placeholder="الباسورد" autocomplete="current-password">
+  <button id="loginBtn" class="primary" style="width:100%">دخول</button>
+  <p id="loginMsg" class="muted"></p>
+</section>
+
+<main id="panel" class="hidden">
+  <section>
+    <h2>السيرفر</h2>
+    <p class="muted" id="serverInfo">…</p>
+    <div class="row">
+      <button id="updateBtn" class="primary">حدّث السيرفر</button>
+      <button id="restartBtn">إعادة تشغيل</button>
+      <button id="refreshBtn">تحديث الصفحة</button>
+    </div>
+    <p id="serverMsg" class="muted"></p>
+  </section>
+
+  <section>
+    <h2>الحسابات</h2>
+    <ul id="usersList"></ul>
+  </section>
+
+  <section>
+    <h2>الإنفيتات</h2>
+    <div class="row"><button id="newInvite" class="primary">إنفيت جديد</button></div>
+    <ul id="invitesList"></ul>
+    <p id="inviteMsg" class="muted"></p>
+  </section>
+
+  <section>
+    <h2>اللوجو</h2>
+    <div class="row">
+      <img id="logoPreview" class="logo-preview" alt="">
+      <input id="logoFile" type="file" accept="image/png,image/jpeg,image/webp" style="flex:1 1 160px">
+      <button id="logoReset" class="danger">الأصلي</button>
+    </div>
+    <p id="logoMsg" class="muted"></p>
+  </section>
+
+  <section>
+    <h2>الدخول والبوت</h2>
+    <label class="muted"><input type="checkbox" id="allowSignup" style="width:auto"> اسمح بحسابات جديدة</label>
+    <label class="muted" style="display:block;margin:6px 0"><input type="checkbox" id="requireOtp" style="width:auto"> اطلب كود تحقق على تيليجرام</label>
+    <input id="botToken" type="password" placeholder="توكن بوت تيليجرام الجديد (اختياري)">
+    <div class="row">
+      <button id="saveSettings" class="primary">احفظ</button>
+      <button id="testBot">جرّب البوت</button>
+    </div>
+    <p id="settingsMsg" class="muted"></p>
+  </section>
+
+  <section>
+    <h2>العناوين المحظورة</h2>
+    <div class="row">
+      <input id="blockIp" placeholder="1.2.3.4">
+      <input id="blockMinutes" type="number" placeholder="دقايق (0 = دايم)">
+      <button id="blockBtn" class="danger">احظر</button>
+      <button id="unblockAll">امسح الكل</button>
+    </div>
+    <ul id="blockedList"></ul>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { token: localStorage.getItem('mc_token') || '', server: localStorage.getItem('mc_server') || 'http://127.0.0.1:3000' };
+
+function say(el, text, cls) { const n = $(el); if (!n) return; n.textContent = text; n.className = 'muted ' + (cls || ''); }
+
+async function api(path, options) {
+  const opts = Object.assign({ headers: {} }, options || {});
+  opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers);
+  if (state.token) opts.headers.Authorization = 'Bearer ' + state.token;
+  const res = await fetch(state.server.replace(/\/+$/, '') + path, opts);
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text.slice(0, 120) }; }
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+function showPanel() {
+  $('login').classList.add('hidden');
+  $('panel').classList.remove('hidden');
+  $('signOut').classList.remove('hidden');
+}
+
+function showLogin() {
+  $('panel').classList.add('hidden');
+  $('login').classList.remove('hidden');
+  $('signOut').classList.add('hidden');
+}
+
+async function loadAll() {
+  try {
+    const health = await api('/api/health');
+    $('serverPill').textContent = 'متصل';
+    $('serverPill').classList.add('ok');
+    $('verPill').textContent = 'v' + (health.version || '?');
+    $('serverInfo').textContent = 'السيرفر شغال، نسخة ' + (health.version || '?');
+  } catch (err) {
+    $('serverPill').textContent = 'مش متصل';
+    $('serverPill').classList.remove('ok');
+    $('serverInfo').textContent = 'مش قادر أوصل للسيرفر: ' + err.message;
+  }
+  loadUsers(); loadInvites(); loadBlocked(); loadSettings(); loadLogo();
+}
+
+async function loadUsers() {
+  try {
+    const data = await api('/api/admin/overview');
+    const list = $('usersList'); list.innerHTML = '';
+    (data.users || []).forEach((u) => {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = (u.username || '') + ' — ' + u.email + (u.role === 'admin' ? ' (مالك)' : '');
+      li.appendChild(name);
+      if (u.role !== 'admin') {
+        const del = document.createElement('button');
+        del.className = 'danger'; del.textContent = 'امسح';
+        del.onclick = async () => {
+          if (!confirm('متأكد تمسح ' + u.email + '؟')) return;
+          try { await api('/api/admin/users/' + u.id, { method: 'DELETE' }); loadUsers(); }
+          catch (err) { alert(err.message); }
+        };
+        li.appendChild(del);
+      }
+      list.appendChild(li);
+    });
+  } catch (err) { say('serverMsg', err.message, 'err'); }
+}
+
+async function loadInvites() {
+  try {
+    const data = await api('/api/invites');
+    const list = $('invitesList'); list.innerHTML = '';
+    (data.invites || []).slice().reverse().forEach((inv) => {
+      const li = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = inv.code + (inv.usedBy ? ' — اتستخدم' : inv.revokedAt ? ' — ملغي' : '');
+      li.appendChild(label);
+      if (!inv.usedBy && !inv.revokedAt) {
+        const rev = document.createElement('button');
+        rev.className = 'danger'; rev.textContent = 'الغيه';
+        rev.onclick = async () => {
+          try { await api('/api/invites/revoke', { method: 'POST', body: JSON.stringify({ code: inv.code }) }); loadInvites(); }
+          catch (err) { say('inviteMsg', err.message, 'err'); }
+        };
+        li.appendChild(rev);
+      }
+      list.appendChild(li);
+    });
+    if (!(data.invites || []).length) say('inviteMsg', 'مفيش إنفيتات لسه.');
+    else say('inviteMsg', '');
+  } catch (err) { say('inviteMsg', err.message, 'err'); }
+}
+
+async function loadBlocked() {
+  try {
+    const data = await api('/api/admin/blocked');
+    const list = $('blockedList'); list.innerHTML = '';
+    (data.blocked || []).forEach((b) => {
+      const li = document.createElement('li');
+      const when = b.permanent ? 'دايم' : new Date(b.expiresAt).toLocaleString('ar-EG');
+      li.innerHTML = '<span>' + b.ip + ' — ' + when + '</span>';
+      const un = document.createElement('button');
+      un.textContent = 'فك';
+      un.onclick = async () => { try { await api('/api/admin/unblock', { method: 'POST', body: JSON.stringify({ ip: b.ip }) }); loadBlocked(); } catch (e) { alert(e.message); } };
+      li.appendChild(un);
+      list.appendChild(li);
+    });
+  } catch (err) { }
+}
+
+async function loadSettings() {
+  try {
+    const data = await api('/api/admin/overview');
+    $('allowSignup').checked = Boolean(data.settings.ALLOW_SIGNUP);
+    $('requireOtp').checked = Boolean(data.settings.REQUIRE_OTP);
+  } catch (err) { }
+}
+
+function loadLogo() {
+  const img = $('logoPreview');
+  img.src = state.server.replace(/\/+$/, '') + '/api/branding/logo.png?t=' + Date.now();
+  img.onerror = () => { img.removeAttribute('src'); };
+}
+
+$('loginBtn').onclick = async () => {
+  const server = ($('loginServer').value || state.server || '').trim().replace(/\/+$/, '');
+  state.server = server;
+  localStorage.setItem('mc_server', server);
+  try {
+    const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ identifier: $('loginEmail').value.trim(), password: $('loginPass').value }) });
+    if (data.requiresOtp) { say('loginMsg', 'الحساب ده بيطلب كود تحقق. ادخل من الموبايل أو اقفل الكود من الإعدادات.', 'err'); return; }
+    if (!data.user || data.user.role !== 'admin') { say('loginMsg', 'الحساب ده مش المالك.', 'err'); return; }
+    state.token = data.token;
+    localStorage.setItem('mc_token', state.token);
+    $('loginMsg').textContent = '';
+    showPanel(); loadAll();
+  } catch (err) {
+    say('loginMsg', err.message, 'err');
+  }
+};
+
+$('signOut').onclick = () => { state.token = ''; localStorage.removeItem('mc_token'); showLogin(); };
+$('refreshBtn').onclick = () => loadAll();
+$('newInvite').onclick = async () => { try { const d = await api('/api/invites', { method: 'POST', body: '{}' }); say('inviteMsg', 'كود جديد: ' + d.invite.code, 'ok'); loadInvites(); } catch (err) { say('inviteMsg', err.message, 'err'); } };
+$('saveSettings').onclick = async () => {
+  try {
+    const body = { ALLOW_SIGNUP: $('allowSignup').checked, REQUIRE_OTP: $('requireOtp').checked };
+    if ($('botToken').value.trim()) body.TELEGRAM_BOT_TOKEN = $('botToken').value.trim();
+    await api('/api/admin/settings', { method: 'POST', body: JSON.stringify(body) });
+    $('botToken').value = '';
+    say('settingsMsg', 'اتحفظ.', 'ok');
+  } catch (err) { say('settingsMsg', err.message, 'err'); }
+};
+$('testBot').onclick = async () => { try { await api('/api/admin/telegram-test', { method: 'POST', body: JSON.stringify({ message: 'اختبار من Memora Control' }) }); say('settingsMsg', 'اتبعت.', 'ok'); } catch (err) { say('settingsMsg', err.message, 'err'); } };
+$('blockBtn').onclick = async () => {
+  try { await api('/api/admin/block', { method: 'POST', body: JSON.stringify({ ip: $('blockIp').value.trim(), minutes: Number($('blockMinutes').value) || 0 }) }); $('blockIp').value = ''; $('blockMinutes').value = ''; loadBlocked(); } catch (err) { alert(err.message); }
+};
+$('unblockAll').onclick = async () => { if (!confirm('تفك حظر كل العناوين؟')) return; try { await api('/api/admin/unblock', { method: 'POST', body: JSON.stringify({ all: true }) }); loadBlocked(); } catch (err) { alert(err.message); } };
+$('updateBtn').onclick = async () => {
+  if (!confirm('أنزّل أحدث نسخة على السيرفر وأعيد تشغيله؟')) return;
+  try { await api('/api/update/apply', { method: 'POST', body: '{}' }); say('serverMsg', 'بيحدّث… السيرفر هيفصل ثانية ويرجع.', 'ok'); } catch (err) { say('serverMsg', err.message, 'err'); }
+};
+$('restartBtn').onclick = async () => {
+  if (!confirm('إعادة تشغيل السيرفر؟')) return;
+  try { await api('/api/admin/restart', { method: 'POST', body: '{}' }); say('serverMsg', 'بيرستر…', 'ok'); } catch (err) { say('serverMsg', err.message, 'err'); }
+};
+$('logoReset').onclick = async () => { try { await api('/api/branding/logo', { method: 'DELETE' }); loadLogo(); say('logoMsg', 'رجّعت الأصلي.', 'ok'); } catch (err) { say('logoMsg', err.message, 'err'); } };
+$('logoFile').onchange = async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try { await api('/api/branding/logo', { method: 'POST', body: JSON.stringify({ image: reader.result }) }); loadLogo(); say('logoMsg', 'اللوجو اتغيّر.', 'ok'); }
+    catch (err) { say('logoMsg', err.message, 'err'); }
+  };
+  reader.readAsDataURL(file);
+};
+
+$('loginServer').value = state.server;
+if (state.token) { showPanel(); loadAll(); } else { showLogin(); }
+</script>
+</body>
+</html>

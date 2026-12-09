@@ -1,0 +1,46 @@
+{
+  "name": "memora-control",
+  "productName": "Memora Control",
+  "version": "1.0.0",
+  "description": "Memora Control - the laptop control panel",
+  "main": "main.js",
+  "author": "Seif Hamza",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.seif796.memora.control",
+    "productName": "Memora Control",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "sha.js",
+      "preload.js",
+      "web/**/*",
+      "package.json",
+      "build-icon.png"
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "artifactName": "MemoraControl-${version}.exe",
+      "signAndEditExecutable": false
+    },
+    "compression": "normal",
+    "electronLanguages": [
+      "en-US",
+      "ar"
+    ],
+    "portable": {
+      "artifactName": "MemoraControl-${version}.exe"
+    }
+  }
+}

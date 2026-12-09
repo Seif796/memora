@@ -19,3 +19,6 @@ Receive/
 *.log
 .env.*
 !.env.example
+
+control/node_modules/
+control/dist/

@@ -207,6 +207,7 @@ function publicUser(user) {
         username: user.username,
         email: user.email,
         phone: user.phone || '',
+        status: user.status || 'active',
         role: isOwnerEmail(user.email) ? 'admin' : 'user'
     };
 }
@@ -830,6 +831,32 @@ const server = http.createServer(async (req, res) => {
 
     // The logo the owner sets from the Telegram panel. Public on purpose: the app asks for
     // it before anyone signs in, and it falls back to the one packed inside the app.
+    // The control panel can set the logo too, not only the Telegram bot.
+    if ((req.method === 'POST' || req.method === 'DELETE') && pathname === '/api/branding/logo') {
+        const owner = getAuthUser(req);
+        if (!isOwnerUser(owner)) return sendJson(res, 403, { error: 'Admin access required' });
+        try {
+            if (req.method === 'DELETE') {
+                try { fs.unlinkSync(path.join(__dirname, 'Secert', 'branding', 'logo.png')); } catch (err) {}
+                return sendJson(res, 200, { ok: true, logo: false });
+            }
+            const body = await readBody(req);
+            const data = String(body.image || '');
+            const match = /^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i.exec(data);
+            if (!match) return sendJson(res, 400, { error: 'Send a png, jpeg or webp image' });
+            const buffer = Buffer.from(match[2], 'base64');
+            if (buffer.length < 200) return sendJson(res, 400, { error: 'That image is too small' });
+            if (buffer.length > 4 * 1024 * 1024) return sendJson(res, 400, { error: 'Keep the image under 4 MB' });
+            const dir = path.join(__dirname, 'Secert', 'branding');
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(path.join(dir, 'logo.png'), buffer);
+            logEvent('logo', owner.id, String(buffer.length));
+            return sendJson(res, 200, { ok: true, logo: true });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
     if (req.method === 'GET' && pathname === '/api/branding/logo.png') {
         const file = path.join(__dirname, 'Secert', 'branding', 'logo.png');
         try {
@@ -1147,6 +1174,41 @@ function mergeDb(local, remote) {
     }
 
 
+    // ---- People waiting for the owner's yes (owner only) --------------------
+    if (pathname === '/api/pending' && req.method === 'GET') {
+        const user = getAuthUser(req);
+        if (!isOwnerUser(user)) return sendJson(res, 403, { error: 'Admin access required' });
+        const data = db.readDb();
+        const pending = (data.users || [])
+            .filter((u) => u.status === 'pending')
+            .map((u) => ({ id: u.id, username: u.username || '', email: u.email || '', createdAt: u.createdAt || '' }));
+        return sendJson(res, 200, { pending });
+    }
+
+    if (pathname === '/api/pending/decide' && req.method === 'POST') {
+        const user = getAuthUser(req);
+        if (!isOwnerUser(user)) return sendJson(res, 403, { error: 'Admin access required' });
+        try {
+            const body = await readBody(req);
+            const id = String(body.id || '');
+            const action = String(body.action || '');
+            if (!id || (action !== 'approve' && action !== 'refuse')) {
+                return sendJson(res, 400, { error: 'id and action (approve|refuse) are required' });
+            }
+            const data = db.readDb();
+            const target = (data.users || []).find((u) => String(u.id) === id);
+            if (!target) return sendJson(res, 404, { error: 'No such account' });
+            target.status = action === 'approve' ? 'active' : 'refused';
+            target.decidedAt = new Date().toISOString();
+            target.decidedBy = user.email;
+            saveAndSync(data);
+            logEvent('pending-' + action, target.id, target.email);
+            return sendJson(res, 200, { ok: true, user: publicUser(target) });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
     // ---- Invite codes (owner only) -----------------------------------------
     if (pathname === '/api/invites' && req.method === 'GET') {
         const user = getAuthUser(req);
@@ -1216,12 +1278,15 @@ function mergeDb(local, remote) {
                 return sendJson(res, 409, { error: 'This username is already taken' });
             }
 
+            // An invite was handed out by the owner, so that account is in. Anyone signing
+            // up on their own waits for the owner to approve them.
             const newUser = {
                 id: Date.now(),
                 username,
                 email,
                 phone,
                 role: 'user',
+                status: inviteUsable(invite) ? 'active' : 'pending',
                 passwordHash: hashPassword(password),
                 createdAt: new Date().toISOString()
             };
@@ -1232,6 +1297,15 @@ function mergeDb(local, remote) {
                 invite.usedAt = new Date().toISOString();
                 writeInvites(invites);
             }
+            if (newUser.status === 'pending') {
+                saveAndSync(data);
+                logEvent('signup-pending', newUser.id, newUser.email);
+                return sendJson(res, 202, {
+                    pending: true,
+                    message: 'حسابك اتعمل، ومستني موافقة المالك قبل ما تدخل.'
+                });
+            }
+
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
             bindAddressToUser(data, newUser, clientIp);
@@ -1286,6 +1360,13 @@ function mergeDb(local, remote) {
                     u.email === identifier ||
                     (u.username && u.username.toLowerCase() === identifier)
             );
+
+            if (user && user.status === 'pending') {
+                return sendJson(res, 403, { error: 'حسابك مستني موافقة المالك لسه.', pending: true });
+            }
+            if (user && user.status === 'refused') {
+                return sendJson(res, 403, { error: 'الطلب ده اترفض.' });
+            }
 
             if (!user || !verifyPassword(password, user.passwordHash)) {
                 const now = Date.now();
@@ -1408,6 +1489,46 @@ function mergeDb(local, remote) {
         if (!isOwnerUser(user)) {
             reportSecurityEvent(req, 'Unauthorized Admin Probe', `Blocked access to ${pathname} by ${user ? user.email : 'anonymous'}`);
             return sendJson(res, 403, { error: 'Admin access required' });
+        }
+
+        // ---- Blocked addresses, driven from the laptop control panel -----------
+        if (req.method === 'GET' && pathname === '/api/admin/blocked') {
+            return sendJson(res, 200, { blocked: listBlockedIps() });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/block') {
+            try {
+                const body = await readBody(req);
+                const ip = String(body.ip || '').trim();
+                if (!ip) return sendJson(res, 400, { error: 'ip is required' });
+                const minutes = Number(body.minutes) || 0;
+                const entry = blockIp(ip, { minutes, reason: 'Blocked from the control panel', source: 'admin', permanent: minutes <= 0 });
+                if (!entry) return sendJson(res, 400, { error: 'That address cannot be blocked' });
+                logEvent('block', user.id, ip);
+                return sendJson(res, 200, { ok: true, entry });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/unblock') {
+            try {
+                const body = await readBody(req);
+                const all = Boolean(body.all);
+                const ip = String(body.ip || '').trim();
+                if (!all && !ip) return sendJson(res, 400, { error: 'ip or all is required' });
+                loadBlockedIps(false);
+                if (all) {
+                    blockedIps.clear();
+                } else {
+                    blockedIps.delete(ip);
+                }
+                saveBlockedIps();
+                logEvent('unblock', user.id, all ? 'all' : ip);
+                return sendJson(res, 200, { ok: true, blocked: listBlockedIps() });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
         }
 
         if (req.method === 'GET' && pathname === '/api/admin/overview') {
