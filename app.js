@@ -874,6 +874,31 @@ function showAppView(user) {
 //      be downloaded and installed by Android. Nothing inside the page can install it.
 const APP_VERSION = String(window.MEMORA_APP_VERSION || '').trim();
 if (appVersionChip && APP_VERSION) appVersionChip.textContent = `v${APP_VERSION}`;
+
+// The background update check lives in the APK, not in this page. Tell the native side which
+// version is running (after an in-app update that is newer than the APK) and remember
+// whether this build can check in the background at all.
+let backgroundCheck = null;
+function nativeMemoraInstall() {
+    try {
+        const Cap = window.Capacitor;
+        if (!Cap || typeof Cap.isNativePlatform !== 'function' || !Cap.isNativePlatform()) return null;
+        if (Cap.Plugins && Cap.Plugins.MemoraInstall) return Cap.Plugins.MemoraInstall;
+        if (typeof Cap.registerPlugin === 'function') return Cap.registerPlugin('MemoraInstall');
+    } catch (e) {}
+    return null;
+}
+function hasBackgroundCheck() {
+    if (backgroundCheck !== null) return Promise.resolve(backgroundCheck);
+    const plugin = nativeMemoraInstall();
+    if (!plugin) { backgroundCheck = false; return Promise.resolve(false); }
+    try { if (APP_VERSION && typeof plugin.setCurrentVersion === 'function') plugin.setCurrentVersion({ version: APP_VERSION }).catch(() => {}); } catch (e) {}
+    if (typeof plugin.hasBackgroundCheck !== 'function') { backgroundCheck = false; return Promise.resolve(false); }
+    return Promise.resolve(plugin.hasBackgroundCheck()).then((res) => {
+        backgroundCheck = Boolean(res && res.enabled);
+        return backgroundCheck;
+    }, () => { backgroundCheck = false; return false; });
+}
 if (systemVersionBadge && APP_VERSION) systemVersionBadge.textContent = `v${APP_VERSION}`;
 const appUpdateLine = document.getElementById('app-update-line');
 const appUpdateBtn = document.getElementById('app-update-btn');
@@ -1202,6 +1227,14 @@ function renderUpdateDialog(state) {
             updateModalNotes.classList.remove('hidden');
         }
         updateAction = latestApk && latestApk.kind === 'ota' ? 'ota' : 'install';
+        if (updateAction === 'ota' && nativeMemoraInstall()) {
+            hasBackgroundCheck().then((enabled) => {
+                if (enabled || !updateModalNotes) return;
+                const extra = 'التحديث ده بيجيب الكلام الجديد بس. الإشعار في الخلفية محتاج تسطيب الـ APK مرة واحدة.';
+                updateModalNotes.textContent = (updateModalNotes.textContent ? updateModalNotes.textContent + ' ' : '') + extra;
+                updateModalNotes.classList.remove('hidden');
+            });
+        }
         if (updateActionBtn) {
             updateActionBtn.textContent = updateAction === 'ota' ? 'نزّل التحديث' : 'نزّل دلوقتي';
             updateActionBtn.classList.remove('hidden');
@@ -1592,7 +1625,7 @@ async function loadAdminOverview() {
             return;
         }
         systemVersionBadge.textContent = `v${data.version.version}`;
-        adminStats.textContent = `Users: ${data.users.length} | Tasks: ${data.tasks.length} | WhatsApp: ${data.whatsapp.status} | Telegram: ${data.telegramEnabled ? 'active' : 'off'}`;
+        adminStats.textContent = `Users: ${data.users.length} | Tasks: ${data.tasks.length} | Telegram: ${data.telegramEnabled ? 'active' : 'off'}`;
         G(`at-count`).textContent = `Goes to ` + data.users.length + ` account(s): ` + data.users.map((u) => u.username || u.email).join(`, `);
         G(`at-res`).dataset.n = String(data.users.length);
 
@@ -1601,8 +1634,6 @@ async function loadAdminOverview() {
         document.getElementById('tool-port').value = data.settings.PORT || 3000;
         document.getElementById('tool-allow-signup').checked = Boolean(data.settings.ALLOW_SIGNUP);
         document.getElementById('tool-require-otp').checked = Boolean(data.settings.REQUIRE_OTP);
-        document.getElementById('tool-enable-wa').checked = Boolean(data.settings.ENABLE_WHATSAPP);
-        document.getElementById('tool-wa-phone').value = data.settings.WHATSAPP_BOT_PHONE || '';
 
         adminUsers.innerHTML = '';
 
@@ -1687,8 +1718,6 @@ document.getElementById('tool-save-toggles').addEventListener('click', async () 
         body: JSON.stringify({
             ALLOW_SIGNUP: document.getElementById('tool-allow-signup').checked,
             REQUIRE_OTP: document.getElementById('tool-require-otp').checked,
-            ENABLE_WHATSAPP: document.getElementById('tool-enable-wa').checked,
-            WHATSAPP_BOT_PHONE: document.getElementById('tool-wa-phone').value.trim()
         })
     });
     showBanner('إعدادات الدخول وواتساب اتحفظت!');
@@ -1845,7 +1874,7 @@ authForm.addEventListener('submit', async (e) => {
 
         if (data.requiresOtp) {
             pendingOtpPhone = data.phone;
-            otpInfo.textContent = `A 6-digit verification code has been sent on WhatsApp to ${data.phone}. Enter it below:`;
+            otpInfo.textContent = 'بعتنالك كود تحقق على تيليجرام. اكتبه تحت:';
             authForm.classList.add('hidden');
             otpForm.classList.remove('hidden');
             otpError.classList.add('hidden');

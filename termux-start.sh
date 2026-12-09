@@ -15,8 +15,6 @@ curl -sL "https://github.com/Seif796/memora/archive/refs/heads/main.tar.gz?t=$(d
 if [ ! -f ~/memora/Secert/.env ]; then
 cat << 'EOF' > ~/memora/Secert/.env
 PORT=3000
-ENABLE_WHATSAPP=true
-WHATSAPP_BOT_PHONE=201144554222
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
 ALLOW_SIGNUP=false

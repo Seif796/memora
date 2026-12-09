@@ -1,13 +1,10 @@
 {
   "name": "memora",
   "version": "1.0.0",
-  "description": "Location-aware task manager with fast native Termux WhatsApp integration",
+  "description": "Location-aware task manager with a phone-hosted server, Telegram bot and in-app updates",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
-  "dependencies": {
-    "@whiskeysockets/baileys": "latest",
-    "pino": "latest"
-  }
+  "dependencies": {}
 }

@@ -2,7 +2,7 @@
 
 Live Site: https://seif796.github.io/memora/
 
-Location-aware task manager with WhatsApp OTP verification, Telegram notifications, and proximity alerts.
+Location-aware task manager with a phone-hosted server, Telegram notifications, in-app updates and proximity alerts.
 
 ## Local / Termux Server
 

@@ -7,12 +7,15 @@ const crypto = require('node:crypto');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
 const db = require(path.join(__dirname, 'db.js'));
-const {
-    initWhatsApp,
-    sendWhatsAppMessage,
-    getWhatsAppStatus,
-    normalizePhone
-} = require(path.join(__dirname, 'whatsapp.js'));
+// Phone numbers are still normalised for account records, but nothing in Memora talks to
+// WhatsApp any more: the app posts its own notifications, and Telegram is the only chat bot.
+function normalizePhone(rawPhone) {
+    const digits = String(rawPhone || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('01') && digits.length === 11) return `2${digits}`;
+    if (digits.startsWith('00')) return digits.slice(2);
+    return digits;
+}
 const {
     initTelegramBot,
     sendTelegramMessage,
@@ -410,22 +413,16 @@ function saveGithubSeen(version) {
     } catch {}
 }
 
-// Everyone on this server hears about it: the Telegram chats, and every phone with a
-// number saved, because a WhatsApp message is what actually makes the phone buzz when
-// the app is closed.
+// The Telegram chats linked to this server hear about a new release. The app's own
+// background check is what reaches the phone itself.
 async function notifyUpdateToEveryone(release) {
     const store = db.readDb();
     const chats = new Set();
     const ownerChat = process.env.TELEGRAM_CHAT_ID || cachedChatIdValue();
     if (ownerChat) chats.add(String(ownerChat));
-    const phones = new Set();
     for (const user of (store.users || [])) {
-        if (!user) continue;
-        if (user.tgChatId) chats.add(String(user.tgChatId));
-        if (user.phone) phones.add(String(user.phone));
+        if (user && user.tgChatId) chats.add(String(user.tgChatId));
     }
-    const ownerPhone = normalizePhone(process.env.WHATSAPP_BOT_PHONE || '');
-    if (ownerPhone) phones.add(ownerPhone);
 
     const how = release.hasApk
         ? 'افتح التطبيق واضغط زرار تحديث، وهتلاقي النسخة الجديدة جاهزة.'
@@ -435,11 +432,7 @@ async function notifyUpdateToEveryone(release) {
     for (const chatId of chats) {
         sendTelegramMessage(text, chatId).catch(() => {});
     }
-    let whatsapp = 0;
-    for (const phone of phones) {
-        sendWhatsAppMessage(phone, text).then((sent) => { if (sent) whatsapp += 1; }).catch(() => {});
-    }
-    return { telegram: chats.size, whatsapp: phones.size };
+    return { telegram: chats.size };
 }
 
 function cachedChatIdValue() {
@@ -481,7 +474,7 @@ async function syncGithubRelease(force) {
         lastGithubSeen = found.version;
         saveGithubSeen(found.version);
         const told = await notifyUpdateToEveryone({ version: found.version, hasApk: !!published });
-        console.log(`[Update] v${found.version} on GitHub, ${told.telegram} telegram chat(s) and ${told.whatsapp} whatsapp number(s) told`);
+        console.log(`[Update] v${found.version} on GitHub, ${told.telegram} telegram chat(s) told`);
         return { ok: true, action: published ? 'published' : 'announced', version: found.version, notified: told };
     } catch (err) {
         return { ok: false, reason: err.message };
@@ -1122,13 +1115,6 @@ function mergeDb(local, remote) {
         return;
     }
 
-    if (req.method === 'GET' && pathname === '/api/whatsapp/status') {
-        const user = getAuthUser(req);
-        if (!isOwnerUser(user)) {
-            return sendJson(res, 403, { error: 'Admin access required' });
-        }
-        return sendJson(res, 200, getWhatsAppStatus());
-    }
 
     // Sign Up (controlled by ALLOW_SIGNUP in Secert/.env)
     if (req.method === 'POST' && pathname === '/api/auth/signup') {
@@ -1240,15 +1226,18 @@ function mergeDb(local, remote) {
             }
             failedLoginTracker.delete(clientIp);
 
-            if (process.env.REQUIRE_OTP === 'true' && user.phone) {
+            // The code used to go out on WhatsApp. With WhatsApp gone it goes to the Telegram
+            // chat linked to the account, and when no bot is set up the password alone is
+            // enough: a code that cannot be delivered would lock him out of his own app.
+            if (process.env.REQUIRE_OTP === 'true' && user.phone && process.env.TELEGRAM_BOT_TOKEN && user.tgChatId) {
                 const code = String(crypto.randomInt(100000, 999999));
                 data.otps = data.otps.filter((o) => o.phone !== user.phone);
                 data.otps.push({ phone: user.phone, userId: user.id, code, expiresAt: Date.now() + 5 * 60 * 1000 });
                 db.writeDb(data);
 
-                await sendWhatsAppMessage(
-                    user.phone,
-                    `Your Memora login code is: ${code}\nValid for 5 minutes.`
+                await sendTelegramMessage(
+                    `كود الدخول لميمورا: ${code}\nصالح ٥ دقايق.`,
+                    String(user.tgChatId)
                 ).catch(() => {});
 
                 return sendJson(res, 200, { requiresOtp: true, phone: user.phone });
@@ -1345,7 +1334,6 @@ function mergeDb(local, remote) {
             return sendJson(res, 200, {
                 users: data.users.map(publicUser),
                 tasks: data.tasks,
-                whatsapp: getWhatsAppStatus(),
                 telegramEnabled: Boolean(process.env.TELEGRAM_BOT_TOKEN),
                 version: getLocalVersion(),
                 settings: {
@@ -1354,8 +1342,6 @@ function mergeDb(local, remote) {
                     ALLOW_SIGNUP: process.env.ALLOW_SIGNUP === 'true',
                     UPDATE_CHANNEL: UPDATE_CHANNEL,
                     REQUIRE_OTP: process.env.REQUIRE_OTP === 'true',
-                    ENABLE_WHATSAPP: process.env.ENABLE_WHATSAPP === 'true',
-                    WHATSAPP_BOT_PHONE: process.env.WHATSAPP_BOT_PHONE || '',
                     TELEGRAM_BOT_TOKEN_SET: Boolean(process.env.TELEGRAM_BOT_TOKEN)
                 }
             });
@@ -1369,8 +1355,6 @@ function mergeDb(local, remote) {
                 if (body.BACKUP_URL !== undefined) allowed.BACKUP_URL = String(body.BACKUP_URL).trim().replace(/\/+$/, '');
                 if (body.ALLOW_SIGNUP !== undefined) allowed.ALLOW_SIGNUP = Boolean(body.ALLOW_SIGNUP);
                 if (body.REQUIRE_OTP !== undefined) allowed.REQUIRE_OTP = Boolean(body.REQUIRE_OTP);
-                if (body.ENABLE_WHATSAPP !== undefined) allowed.ENABLE_WHATSAPP = Boolean(body.ENABLE_WHATSAPP);
-                if (body.WHATSAPP_BOT_PHONE !== undefined) allowed.WHATSAPP_BOT_PHONE = normalizePhone(body.WHATSAPP_BOT_PHONE);
                 if (body.TELEGRAM_BOT_TOKEN) allowed.TELEGRAM_BOT_TOKEN = String(body.TELEGRAM_BOT_TOKEN).trim();
 
                 updateEnv(allowed);
@@ -1710,7 +1694,4 @@ server.listen(PORT, '0.0.0.0', () => {
     syncReceiveFolder().then((files) => {
         console.log(`[Receive] Synced ${files.length} item(s) into Receive/`);
     }).catch(() => {});
-    if (process.env.ENABLE_WHATSAPP === 'true') {
-        initWhatsApp();
-    }
 });
