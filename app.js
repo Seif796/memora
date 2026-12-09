@@ -35,7 +35,7 @@ function getServerList() {
 async function runServerCheck() {
     const out = document.getElementById('server-check-result');
     if (!out) return;
-    out.textContent = 'Checking...';
+    out.textContent = 'بيفحص…';
     const lines = [];
     lines.push('Page origin: ' + window.location.origin);
     lines.push('Native HTTP: ' + (nativeHttpPlugin() ? 'available (CORS rules do not apply)' : 'not available (WebView fetch only)'));
@@ -75,7 +75,7 @@ let serverStatus = 'unknown'; // unknown | ok | down
 
 function describeServerTarget() {
     const bases = getServerList().map((b) => b || window.location.origin).filter(Boolean);
-    return bases.length ? bases.join(' then ') : '(no server URL set)';
+    return bases.length ? bases.join(' وبعدها ') : '(no server URL set)';
 }
 
 function updateServerIndicator() {
@@ -85,12 +85,12 @@ function updateServerIndicator() {
     box.classList.remove('ok', 'down');
     if (serverStatus === 'ok') {
         box.classList.add('ok');
-        text.textContent = 'Connected to ' + (lastGoodBase || window.location.origin);
+        text.textContent = 'متوصل بـ ' + (lastGoodBase || window.location.origin);
     } else if (serverStatus === 'down') {
         box.classList.add('down');
-        text.textContent = 'Not reachable. Tried ' + describeServerTarget();
+        text.textContent = 'مش قادر أوصل. جرّبت ' + describeServerTarget();
     } else {
-        text.textContent = 'Trying ' + describeServerTarget();
+        text.textContent = 'بحاول ' + describeServerTarget();
     }
 }
 
@@ -388,7 +388,7 @@ function guestApi(path, options = {}) {
     const body = options.body ? JSON.parse(options.body) : {};
 
     if (path === '/api/auth/me') {
-        return { user: { id: 'guest', username: 'Guest', role: 'guest' } };
+        return { user: { id: 'guest', username: 'ضيف', role: 'guest' } };
     }
 
     if (path === '/api/tasks' && method === 'GET') {
@@ -419,7 +419,7 @@ function guestApi(path, options = {}) {
     if (one) {
         const list = guestTasks();
         const index = list.findIndex((t) => String(t.id) === String(one[1]));
-        if (index === -1) throw new Error('That task is not here any more');
+        if (index === -1) throw new Error('المهمة دي مش موجودة خلاص');
         if (method === 'PATCH') {
             Object.assign(list[index], body);
             saveGuestTasks(list);
@@ -478,10 +478,10 @@ async function api(path, options = {}) {
                         }
                         showAuthView();
                         setTimeout(() => window.location.reload(), 2000);
-                        throw new Error(data.error || 'Too many failed attempts! Restarting...');
+                        throw new Error(data.error || 'محاولات كتير غلط! هعمل إعادة تحميل…');
                     }
                     if (!res.ok) {
-                        throw new Error(data.error || 'Request failed');
+                        throw new Error(data.error || 'الطلب فشل');
                     }
                     return data;
                 }
@@ -545,13 +545,13 @@ async function localApi(path, options = {}) {
         const password = String(body.password || '');
 
         if (!username || !email || !email.includes('@') || password.length < 10) {
-            throw new Error('Please enter a valid username, email, and password (min 10 characters)');
+            throw new Error('اكتب اسم مستخدم وإيميل وباسورد صح (الباسورد ١٠ حروف على الأقل)');
         }
         if (users.some((u) => u.email === email)) {
-            throw new Error('This email is already registered');
+            throw new Error('الإيميل ده متسجل قبل كده');
         }
         if (users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
-            throw new Error('This username is already taken');
+            throw new Error('اسم المستخدم ده محجوز');
         }
 
         const passwordHash = await hashPassword(password);
@@ -573,7 +573,7 @@ async function localApi(path, options = {}) {
             (u) => u.email === identifier || u.username.toLowerCase() === identifier
         );
         if (!user || !(await verifyPassword(password, user.passwordHash))) {
-            throw new Error('Invalid email/username or password');
+            throw new Error('الإيميل أو اسم المستخدم أو الباسورد غلط');
         }
 
         const tokenBytes = crypto.getRandomValues(new Uint8Array(24));
@@ -589,10 +589,10 @@ async function localApi(path, options = {}) {
         const otps = JSON.parse(localStorage.getItem('memora_local_otps') || '{}');
         const entry = otps[phone];
         if (!entry || entry.code !== code) {
-            throw new Error('Incorrect verification code');
+            throw new Error('الكود غلط');
         }
         const user = users.find((u) => u.id === entry.userId);
-        if (!user) throw new Error('User not found');
+        if (!user) throw new Error('مفيش حساب بالبيانات دي');
 
         delete otps[phone];
         localStorage.setItem('memora_local_otps', JSON.stringify(otps));
@@ -611,7 +611,7 @@ async function localApi(path, options = {}) {
 
     const userId = sessions[authToken];
     const currentUser = users.find((u) => u.id === userId);
-    if (!currentUser) throw new Error('Please sign in first');
+    if (!currentUser) throw new Error('سجّل دخول الأول');
 
     if (method === 'GET' && path === '/api/auth/me') {
         return { user: { id: currentUser.id, username: currentUser.username, email: currentUser.email, phone: currentUser.phone } };
@@ -646,7 +646,7 @@ async function localApi(path, options = {}) {
     if (match) {
         const taskId = Number(match[1]);
         const task = userTasks.find((t) => t.id === taskId);
-        if (!task) throw new Error('Task not found');
+        if (!task) throw new Error('المهمة مش موجودة');
 
         if (method === 'PATCH') {
             if (typeof body.done === 'boolean') task.done = body.done;
@@ -661,16 +661,16 @@ async function localApi(path, options = {}) {
         }
     }
 
-    throw new Error('Not found');
+    throw new Error('مش موجود');
 }
 
 function setAuthLoading(isLoading) {
     authSubmitBtn.disabled = isLoading;
     authSpinner.classList.toggle('hidden', !isLoading);
     if (isLoading) {
-        authBtnLabel.textContent = authMode === 'signup' ? 'Creating account...' : 'Logging in...';
+        authBtnLabel.textContent = authMode === 'signup' ? 'بنعمل الحساب…' : 'بندخّلك…';
     } else {
-        authBtnLabel.textContent = authMode === 'signup' ? 'Sign Up' : 'Log In';
+        authBtnLabel.textContent = authMode === 'signup' ? 'حساب جديد' : 'دخول';
     }
 }
 
@@ -700,7 +700,7 @@ authTabs.forEach((tab) => {
         authPhone.classList.toggle('hidden', !isSignup);
 
         authPassword.autocomplete = isSignup ? 'new-password' : 'current-password';
-        authBtnLabel.textContent = isSignup ? 'Sign Up' : 'Log In';
+        authBtnLabel.textContent = isSignup ? 'حساب جديد' : 'دخول';
         authError.classList.add('hidden');
     });
 });
@@ -711,18 +711,18 @@ const LOADING_WATCHDOG_MS = 20000;
 function markSignedIn() {
     guestMode = false;
     localStorage.removeItem(SIGNED_OUT_KEY);
-    if (signoutBtn) signoutBtn.textContent = 'Sign Out';
+    if (signoutBtn) signoutBtn.textContent = 'خروج';
 }
 
 function continueAsGuest() {
     guestMode = true;
     tasks = guestTasks();
-    showAppView({ id: 'guest', username: 'Guest', role: 'guest' });
-    if (signoutBtn) signoutBtn.textContent = 'Sign in';
+    showAppView({ id: 'guest', username: 'ضيف', role: 'guest' });
+    if (signoutBtn) signoutBtn.textContent = 'دخول';
     renderTasks();
     updateStats();
     requestPermissions();
-    showBanner('You are browsing as a guest. Tasks stay on this phone.');
+    showBanner('إنت بتتفرّج كضيف. مهامك بتفضل على الموبايل ده.');
 }
 
 function showAuthView() {
@@ -760,12 +760,12 @@ function showAppView(user) {
     userGreeting.innerHTML = '';
     const bdi = document.createElement('bdi');
     bdi.textContent = user.username;
-    userGreeting.append('Hi, ', bdi);
+    userGreeting.append('إزيك يا ', bdi);
     if (user.role === 'admin') {
         const badge = document.createElement('span');
         badge.className = 'admin-badge';
-        badge.textContent = 'admin';
-        badge.title = 'This account can open the admin panel';
+        badge.textContent = 'أدمن';
+        badge.title = 'الحساب ده يقدر يفتح لوحة التحكم';
         userGreeting.append(' ', badge);
     }
     if (adminToggleBtn) adminToggleBtn.classList.toggle('hidden', user.role !== 'admin');
@@ -901,10 +901,10 @@ function showUpdateBanner(state) {
         return;
     }
     updateTitle.textContent = `New Update Available: v${state.latestVersion}`;
-    updateNotes.textContent = state.notes || 'A new version of Memora is ready.';
+    updateNotes.textContent = state.notes || 'فيه نسخة جديدة من ميمورا جاهزة.';
     applyUpdateBtn.classList.remove('hidden');
     applyUpdateBtn.disabled = false;
-    applyUpdateBtn.textContent = 'Update Now';
+    applyUpdateBtn.textContent = 'حدّث دلوقتي';
     if (appUpdateBtn) appUpdateBtn.classList.add('hidden');
     if (appUpdateLine) appUpdateLine.classList.add('hidden');
     updateBanner.classList.remove('hidden');
@@ -1320,14 +1320,14 @@ async function startOtaUpdate() {
 
 async function applyServerUpdate() {
     applyUpdateBtn.disabled = true;
-    applyUpdateBtn.textContent = 'Updating...';
+    applyUpdateBtn.textContent = 'بيحدّث…';
     try {
         await api('/api/update/apply', { method: 'POST' });
-        updateNotes.textContent = 'Server updated. Reloading...';
+        updateNotes.textContent = 'السيرفر اتحدّث. بعمل تحميل…';
         setTimeout(() => window.location.reload(), 2200);
     } catch (err) {
         applyUpdateBtn.disabled = false;
-        applyUpdateBtn.textContent = 'Update Now';
+        applyUpdateBtn.textContent = 'حدّث دلوقتي';
         showBanner(err.message);
     }
 }
@@ -1386,10 +1386,10 @@ async function loadUsbAccessLog() {
         const stats = data.stats || {};
         const entries = Array.isArray(data.entries) ? data.entries : [];
         if (!entries.length) {
-            usbLogSummary.textContent = 'No access attempts recorded yet.';
+            usbLogSummary.textContent = 'مفيش محاولات دخول لسه.';
             const empty = document.createElement('p');
             empty.className = 'usb-log-empty';
-            empty.textContent = 'Every time someone opens the flash drive, the request lands here: who asked, when, and whether you approved it.';
+            empty.textContent = 'كل مرة حد يفتح الفلاشة، الطلب بيوصل هنا: مين طلبه، إمتى، وإنت وافقت ولا لأ.';
             usbLogList.append(empty);
             return;
         }
@@ -1401,7 +1401,7 @@ async function loadUsbAccessLog() {
             const left = document.createElement('div');
             const who = document.createElement('div');
             who.className = 'who';
-            who.textContent = `${entry.device || 'Unknown PC'} · ${entry.user || 'Unknown user'}`;
+            who.textContent = `${entry.device || 'جهاز مش معروف'} · ${entry.user || 'مستخدم مش معروف'}`;
             const meta = document.createElement('div');
             meta.className = 'meta';
             const bits = [formatUsbTime(entry.ts)];
@@ -1417,13 +1417,13 @@ async function loadUsbAccessLog() {
                 if (entry.newDevice) {
                     const f = document.createElement('span');
                     f.className = 'usb-flag';
-                    f.textContent = 'New device';
+                    f.textContent = 'جهاز جديد';
                     flags.append(f);
                 }
                 if (entry.night) {
                     const f = document.createElement('span');
                     f.className = 'usb-flag';
-                    f.textContent = 'Late night';
+                    f.textContent = 'بالليل متأخر';
                     flags.append(f);
                 }
                 left.append(flags);
@@ -1438,7 +1438,7 @@ async function loadUsbAccessLog() {
             usbLogList.append(row);
         });
     } catch (err) {
-        usbLogSummary.textContent = 'Could not load the flash drive log.';
+        usbLogSummary.textContent = 'مش قادر أجيب سجل الفلاشة.';
         const p = document.createElement('p');
         p.className = 'usb-log-empty';
         p.textContent = err.message;
@@ -1447,14 +1447,14 @@ async function loadUsbAccessLog() {
 }
 
 const USB_DECISION_LABEL = {
-    approved: 'Approved',
-    denied: 'Denied',
-    timeout: 'Timed out',
-    pending: 'Waiting',
-    error: 'Error',
-    'no-setup': 'No approval set',
-    'auto-lock': 'Auto-locked',
-    unknown: 'Unknown'
+    approved: 'موافق',
+    denied: 'مرفوض',
+    timeout: 'انتهى الوقت',
+    pending: 'مستني',
+    error: 'خطأ',
+    'no-setup': 'مفيش موافقة',
+    'auto-lock': 'اتقفل لوحده',
+    unknown: 'مش معروف'
 };
 
 function formatUsbTime(value) {
@@ -1494,7 +1494,7 @@ async function loadAdminOverview() {
         if (!data || !data.version || !Array.isArray(data.users)) {
             // An older server can answer without the admin details this panel expects.
             systemVersionBadge.textContent = 'v?';
-            adminStats.textContent = 'This server answered but did not report admin details. It is probably an older server; see the server check below.';
+            adminStats.textContent = 'السيرفر رد بس مبعتش تفاصيل الأدمن. غالباً نسخة قديمة؛ شوف فحص السيرفر تحت.';
             return;
         }
         systemVersionBadge.textContent = `v${data.version.version}`;
@@ -1521,10 +1521,10 @@ async function loadAdminOverview() {
             if (u.role === 'admin') {
                 const roleBadge = document.createElement('span');
                 roleBadge.className = 'admin-badge';
-                roleBadge.textContent = 'admin';
+                roleBadge.textContent = 'أدمن';
                 info.append(' ', roleBadge);
             } else {
-                info.append(' [user]');
+                info.append(' [مستخدم]');
             }
             row.append(info);
 
@@ -1535,7 +1535,7 @@ async function loadAdminOverview() {
                 const roleBtn = document.createElement('button');
                 roleBtn.type = 'button';
                 roleBtn.className = 'btn-secondary';
-                roleBtn.textContent = u.role === 'admin' ? 'Set User' : 'Make Admin';
+                roleBtn.textContent = u.role === 'admin' ? 'خليه مستخدم' : 'خليه أدمن';
                 roleBtn.addEventListener('click', async () => {
                     try {
                         await api(`/api/admin/users/${u.id}`, {
@@ -1552,7 +1552,7 @@ async function loadAdminOverview() {
                 const del = document.createElement('button');
                 del.type = 'button';
                 del.className = 'btn-secondary';
-                del.textContent = 'Remove';
+                del.textContent = 'شيل';
                 del.addEventListener('click', async () => {
                     await api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
                     loadAdminOverview();
@@ -1583,7 +1583,7 @@ document.getElementById('tool-save-servers').addEventListener('click', async () 
         method: 'POST',
         body: JSON.stringify({ BACKUP_URL: backup, PORT: port })
     });
-    showBanner('Server URLs & Port updated!');
+    showBanner('روابط السيرفر والبورت اتحدّثوا!');
     setTimeout(() => window.location.reload(), 800);
 });
 
@@ -1597,20 +1597,20 @@ document.getElementById('tool-save-toggles').addEventListener('click', async () 
             WHATSAPP_BOT_PHONE: document.getElementById('tool-wa-phone').value.trim()
         })
     });
-    showBanner('Auth & WhatsApp settings saved!');
+    showBanner('إعدادات الدخول وواتساب اتحفظت!');
 });
 
 document.getElementById('tool-save-tg').addEventListener('click', async () => {
     const token = document.getElementById('tool-tg-token').value.trim();
-    if (!token) return showBanner('Enter a Telegram bot token first');
+    if (!token) return showBanner('اكتب توكن بوت تليجرام الأول');
     await api('/api/admin/settings', { method: 'POST', body: JSON.stringify({ TELEGRAM_BOT_TOKEN: token }) });
     document.getElementById('tool-tg-token').value = '';
-    showBanner('Telegram token updated!');
+    showBanner('توكن تليجرام اتحدّث!');
     loadAdminOverview();
 });
 
 document.getElementById('tool-send-tg').addEventListener('click', async () => {
-    const msg = document.getElementById('tool-tg-msg').value.trim() || 'Test from Memora Control Center';
+    const msg = document.getElementById('tool-tg-msg').value.trim() || 'تجربة من لوحة تحكم ميمورا';
     const res = await api('/api/admin/telegram-test', { method: 'POST', body: JSON.stringify({ message: msg }) });
     showBanner(res.message);
 });
@@ -1625,7 +1625,7 @@ document.getElementById('tool-add-user').addEventListener('click', async () => {
         document.getElementById('tool-new-username').value = '';
         document.getElementById('tool-new-email').value = '';
         document.getElementById('tool-new-pass').value = '';
-        showBanner('User created!');
+        showBanner('الحساب اتعمل!');
         loadAdminOverview();
     } catch (err) {
         showBanner(err.message);
@@ -1634,27 +1634,27 @@ document.getElementById('tool-add-user').addEventListener('click', async () => {
 
 const B = document.createElement(`div`);
 B.className = `tool-box`;
-B.innerHTML = `<h3>5. One Task for Every Account</h3><label>Task title</label><input id=at-title><label>Details (optional)</label><input id=at-note><label>Due time (optional)</label><input id=at-due type=datetime-local><p id=at-count></p><button type=button id=at-go class=btn-primary>Add task to every account</button><p id=at-res></p>`;
+B.innerHTML = `<h3>٥. مهمة لكل الحسابات</h3><label>اسم المهمة</label><input id=at-title><label>تفاصيل (اختياري)</label><input id=at-note><label>ميعاد (اختياري)</label><input id=at-due type=datetime-local><p id=at-count></p><button type=button id=at-go class=btn-primary>ضيف المهمة لكل الحسابات</button><p id=at-res></p>`;
 document.querySelector(`.tools-grid`).append(B);
 const G = (i) => document.getElementById(i);
 G(`at-go`).addEventListener(`click`, async () => {
     const b = G(`at-go`), o = G(`at-res`), t = G(`at-title`).value.trim();
-    if (!t) { o.textContent = `Type a task title first.`; return; }
+    if (!t) { o.textContent = `اكتب اسم المهمة الأول.`; return; }
     const n = Number(o.dataset.n || 0);
-    if (!n || !confirm(`Add this task to ` + n + ` accounts?`)) return;
-    b.disabled = true; b.textContent = `Sending...`; o.textContent = ``;
+    if (!n || !confirm(`أضيف المهمة دي لـ ` + n + ` حساب؟`)) return;
+    b.disabled = true; b.textContent = `بيبعت…`; o.textContent = ``;
     try {
         const r = await api(`/api/admin/tasks/broadcast`, { method: `POST`, body: JSON.stringify({ title: t, note: G(`at-note`).value.trim(), dueAt: G(`at-due`).value }) });
-        o.textContent = `Added to ` + r.created + ` of ` + r.accounts + ` accounts.` + (r.skipped ? ` Skipped ` + r.skipped + `.` : ``);
+        o.textContent = `اتضافت في ` + r.created + ` من ` + r.accounts + ` حساب.` + (r.skipped ? ` اتخطّى ` + r.skipped + `.` : ``);
         G(`at-title`).value = ``; G(`at-note`).value = ``; G(`at-due`).value = ``;
         loadAdminOverview();
     } catch (e) { o.textContent = e.message; }
-    b.disabled = false; b.textContent = `Add task to every account`;
+    b.disabled = false; b.textContent = `ضيف المهمة لكل الحسابات`;
 });
 
 const N = document.createElement('div');
 N.className = 'tool-box';
-N.innerHTML = '<h3>6. Notifications</h3><p id="nt-state"></p><button type="button" id="nt-test" class="btn-primary">Send a test notification</button><p id="nt-res"></p>';
+N.innerHTML = '<h3 dir="auto">٦. الإشعارات</h3><p id="nt-state" dir="auto"></p><button type="button" id="nt-test" class="btn-primary">ابعت إشعار تجربة</button><p id="nt-res" dir="auto"></p>';
 document.querySelector('.tools-grid').append(N);
 (function () {
     const ntState = document.getElementById('nt-state');
@@ -1663,10 +1663,10 @@ document.querySelector('.tools-grid').append(N);
 
     function paintNotifState() {
         if (!('Notification' in window)) {
-            ntState.textContent = 'This device has no notification support.';
+            ntState.textContent = 'الجهاز ده مش بيدعم الإشعارات.';
             return;
         }
-        ntState.textContent = 'Permission: ' + Notification.permission;
+        ntState.textContent = 'الإذن: ' + permissionInArabic(Notification.permission);
     }
 
     paintNotifState();
@@ -1674,16 +1674,16 @@ document.querySelector('.tools-grid').append(N);
     ntBtn.addEventListener('click', async () => {
         ntRes.textContent = '';
         try {
-            if (!('Notification' in window)) throw new Error('Notifications are not available on this device');
+            if (!('Notification' in window)) throw new Error('الإشعارات مش متاحة على الجهاز ده');
             if (Notification.permission !== 'granted') {
                 const answer = await Notification.requestPermission();
                 paintNotifState();
-                if (answer !== 'granted') throw new Error('Permission is ' + answer + '. Allow notifications for Memora in Android settings.');
+                if (answer !== 'granted') throw new Error('الإذن ' + permissionInArabic(answer) + '. اسمح بالإشعارات لميمورا من إعدادات أندرويد.');
             }
-            new Notification('Memora - Test notification', {
-                body: 'If you can read this in the phone tray, location alerts will arrive the same way.'
+            new Notification('ميمورا - إشعار تجربة', {
+                body: 'لو قريت ده في شريط الإشعارات، يبقى تنبيهات المكان هتوصل بنفس الطريقة.'
             });
-            ntRes.textContent = 'Sent. Check the phone notification tray.';
+            ntRes.textContent = 'اتبعت. بص على شريط الإشعارات.';
         } catch (err) {
             ntRes.textContent = err.message;
         }
@@ -1708,7 +1708,7 @@ document.getElementById('tool-check-update').addEventListener('click', () => che
 
 document.getElementById('tool-restart-srv').addEventListener('click', async () => {
     await api('/api/admin/restart', { method: 'POST' });
-    showBanner('Restarting server...');
+    showBanner('بعدّ إعادة تشغيل السيرفر…');
     setTimeout(() => window.location.reload(), 2000);
 });
 
@@ -1775,7 +1775,7 @@ authForm.addEventListener('submit', async (e) => {
         requestPermissions();
     } catch (err) {
         showAuthView();
-        authError.textContent = err.message;
+        authError.textContent = inArabic(err.message);
         authError.classList.remove('hidden');
         authRetryRow.classList.remove('hidden');
     } finally {
@@ -1818,7 +1818,7 @@ otpForm.addEventListener('submit', async (e) => {
         showAuthView();
         otpForm.classList.remove('hidden');
         authForm.classList.add('hidden');
-        otpError.textContent = err.message;
+        otpError.textContent = inArabic(err.message);
         otpError.classList.remove('hidden');
         otpRetryRow.classList.remove('hidden');
     }
@@ -1846,7 +1846,7 @@ signoutBtn.addEventListener('click', async () => {
         guestMode = false;
         tasks = [];
         renderTasks();
-        if (signoutBtn) signoutBtn.textContent = 'Sign Out';
+        if (signoutBtn) signoutBtn.textContent = 'خروج';
         showAuthView();
         return;
     }
@@ -1887,6 +1887,31 @@ function getDistance(lat1, lng1, lat2, lng2) {
     return Math.round(R * c);
 }
 
+// Anything the browser says in English reaches the screen as Arabic.
+// granted / denied / default are the browser's own words.
+function permissionInArabic(value) {
+    const v = String(value || '').toLowerCase();
+    if (v === 'granted') return 'مسموح';
+    if (v === 'denied') return 'مرفوض';
+    if (v === 'default') return 'لسه ما اتحددش';
+    return v;
+}
+
+function inArabic(text) {
+    const raw = String(text == null ? '' : text).trim();
+    if (!raw) return raw;
+    const map = {
+        'Failed to fetch': 'مش قادر أوصل بالسيرفر',
+        'NetworkError when attempting to fetch resource.': 'مش قادر أوصل بالسيرفر',
+        'The operation was aborted.': 'الطلب خد وقت طويل',
+        'Load failed': 'مش قادر أوصل بالسيرفر'
+    };
+    if (map[raw]) return map[raw];
+    if (/^Failed to fetch/i.test(raw)) return 'مش قادر أوصل بالسيرفر';
+    if (/network/i.test(raw) && !/[\u0600-\u06FF]/.test(raw)) return 'مش قادر أوصل بالسيرفر';
+    return raw;
+}
+
 function showBanner(text, onRetry, isError) {
     alertBox.innerHTML = '';
     alertBox.classList.toggle('alert-error', !!isError);
@@ -1897,7 +1922,7 @@ function showBanner(text, onRetry, isError) {
         const part = document.createElement('span');
         part.className = 'alert-text-line';
         part.dir = 'auto';
-        part.textContent = line;
+        part.textContent = inArabic(line);
         msg.append(part);
     });
     alertBox.append(msg);
@@ -1905,7 +1930,7 @@ function showBanner(text, onRetry, isError) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'btn-secondary alert-retry';
-        btn.textContent = 'Retry';
+        btn.textContent = 'جرّب تاني';
         btn.addEventListener('click', () => {
             alertBox.classList.add('hidden');
             onRetry();
@@ -1932,7 +1957,7 @@ function sendReminder(task, distance) {
     showBanner(message);
 
     if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('Memora - Location Alert', {
+        new Notification('ميمورا - تنبيه مكان', {
             body: `${task.title}${placeLabel} (${distance}m away)`
         });
     }
@@ -1973,32 +1998,32 @@ async function checkNearbyTasks() {
 function updateNotificationUI() {
     if (!('Notification' in window)) {
         notifDot.className = 'dot err';
-        notifStatus.textContent = 'Notifications: Not supported';
+        notifStatus.textContent = 'الإشعارات: مش مدعومة';
         return;
     }
 
     if (Notification.permission === 'granted') {
         notifDot.className = 'dot ok';
-        notifStatus.textContent = 'Notifications: Enabled';
+        notifStatus.textContent = 'الإشعارات: مفعّلة';
     } else if (Notification.permission === 'denied') {
         notifDot.className = 'dot err';
-        notifStatus.textContent = 'Notifications: Blocked by browser';
+        notifStatus.textContent = 'الإشعارات: مقفولة من المتصفح';
     } else {
         notifDot.className = 'dot';
-        notifStatus.textContent = 'Notifications: Waiting for permission';
+        notifStatus.textContent = 'الإشعارات: مستنية الإذن';
     }
 }
 
 function startLocationWatch() {
     if (!('geolocation' in navigator)) {
         locDot.className = 'dot err';
-        locStatus.textContent = 'Location: Not supported';
+        locStatus.textContent = 'الموقع: مش مدعوم';
         return;
     }
 
     if (watchId !== null) return;
 
-    locStatus.textContent = 'Location: Detecting...';
+    locStatus.textContent = 'الموقع: بيدوّر…';
 
     watchId = navigator.geolocation.watchPosition(
         (pos) => {
@@ -2011,8 +2036,8 @@ function startLocationWatch() {
         (err) => {
             locDot.className = 'dot err';
             locStatus.textContent = err.code === 1
-                ? 'Location: Permission denied'
-                : 'Location: Unavailable';
+                ? 'الموقع: الإذن مرفوض'
+                : 'الموقع: مش متاح';
             watchId = null;
         },
         {
@@ -2174,7 +2199,7 @@ function renderTasks() {
             toggleBtn.type = 'button';
             toggleBtn.className = 'icon-btn toggle-btn';
             toggleBtn.textContent = '✓';
-            toggleBtn.title = 'Mark as done';
+            toggleBtn.title = 'خلّصها';
             toggleBtn.addEventListener('click', async () => {
                 const res = await api(`/api/tasks/${task.id}`, {
                     method: 'PATCH',
@@ -2188,7 +2213,7 @@ function renderTasks() {
             deleteBtn.type = 'button';
             deleteBtn.className = 'icon-btn delete-btn';
             deleteBtn.textContent = '✕';
-            deleteBtn.title = 'Delete task';
+            deleteBtn.title = 'امسح المهمة';
             deleteBtn.addEventListener('click', async () => {
                 await api(`/api/tasks/${task.id}`, { method: 'DELETE' });
                 tasks = tasks.filter((t) => t.id !== task.id);
@@ -2203,7 +2228,7 @@ function renderTasks() {
                 src.style.marginLeft = "6px";
                 src.style.background = "rgba(124,92,255,.18)";
                 src.style.color = "#c7b8ff";
-                src.textContent = "from Memora";
+                src.textContent = "من ميمورا";
                 top.insertBefore(src, actions);
             }
 
@@ -2218,7 +2243,7 @@ function renderTasks() {
                 ns.style.color = "#c7b8ff";
                 ns.style.fontSize = "11px";
                 ns.style.marginRight = "6px";
-                ns.textContent = "from Memora";
+                ns.textContent = "من ميمورا";
                 note.prepend(ns);
             }
 
@@ -2329,23 +2354,23 @@ if (moreOptionsBtn && moreOptions) {
 
 useMyLocBtn.addEventListener('click', () => {
     if (!('geolocation' in navigator)) {
-        showBanner('Geolocation is not supported by your browser');
+        showBanner('المتصفح ده مش بيدعم تحديد الموقع');
         return;
     }
 
-    useMyLocBtn.textContent = 'Getting location...';
+    useMyLocBtn.textContent = 'بجيب مكانك…';
 
     navigator.geolocation.getCurrentPosition(
         (pos) => {
             latInput.value = pos.coords.latitude.toFixed(6);
             lngInput.value = pos.coords.longitude.toFixed(6);
             userCoords = pos.coords;
-            useMyLocBtn.textContent = 'Use My Current Location';
+            useMyLocBtn.textContent = 'مكاني الحالي';
             startLocationWatch();
         },
         () => {
-            useMyLocBtn.textContent = 'Use My Current Location';
-            showBanner('Please allow location permission to fill your coordinates');
+            useMyLocBtn.textContent = 'مكاني الحالي';
+            showBanner('اسمح بإذن الموقع عشان أملّي الإحداثيات');
         },
         { enableHighAccuracy: true }
     );
@@ -2477,7 +2502,7 @@ placeInput.addEventListener('input', () => {
 function getCurrentPositionOnce(timeoutMs) {
     return new Promise((resolve, reject) => {
         if (!('geolocation' in navigator)) {
-            reject(new Error('Geolocation is not supported'));
+            reject(new Error('تحديد الموقع مش مدعوم'));
             return;
         }
         navigator.geolocation.getCurrentPosition(resolve, reject, {
@@ -2490,7 +2515,7 @@ function getCurrentPositionOnce(timeoutMs) {
 
 function openMapPicker() {
     if (!window.L) {
-        showBanner('The map could not load in this app build');
+        showBanner('الخريطة مش قادرة تفتح في النسخة دي');
         return;
     }
 
@@ -2642,7 +2667,7 @@ if (mapConfirmBtn) {
         }
 
         closeMapPicker();
-        showBanner('Location set: ' + latInput.value + ', ' + lngInput.value);
+        showBanner('المكان اتحدد: ' + latInput.value + ', ' + lngInput.value);
     });
 }
 
@@ -2688,12 +2713,12 @@ async function importTasks(file) {
     try {
         parsed = JSON.parse(await file.text());
     } catch {
-        showBanner('That file is not valid JSON');
+        showBanner('الملف ده مش JSON سليم');
         return;
     }
     const list = Array.isArray(parsed) ? parsed : parsed && parsed.tasks;
     if (!Array.isArray(list)) {
-        showBanner('No tasks found in that file');
+        showBanner('مفيش مهام في الملف ده');
         return;
     }
 
@@ -2747,7 +2772,7 @@ document.getElementById('import-file').addEventListener('change', async (e) => {
 function applyTheme(theme) {
     document.body.classList.toggle('light', theme === 'light');
     const btn = document.getElementById('theme-btn');
-    if (btn) btn.textContent = theme === 'light' ? 'Dark' : 'Light';
+    if (btn) btn.textContent = theme === 'light' ? 'ليلي' : 'نهاري';
 }
 applyTheme(localStorage.getItem('memora_theme') || 'dark');
 document.getElementById('theme-btn').addEventListener('click', () => {
@@ -2771,7 +2796,7 @@ setInterval(() => {
         dueAlerted.add(task.id);
         showBanner(`Reminder: ${task.title}`);
         if ('Notification' in window && Notification.permission === 'granted') {
-            new Notification('Memora - Reminder', { body: task.title });
+            new Notification('ميمورا - تذكير', { body: task.title });
         }
     });
     updateStats();

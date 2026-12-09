@@ -7,27 +7,27 @@
     <link rel="icon" type="image/png" href="favicon.png">
     <link rel="apple-touch-icon" href="favicon.png">
     <link rel="manifest" href="manifest.json">
-    <script>window.MEMORA_APP_VERSION = "2.6.1";</script>
-    <link rel="stylesheet" href="index.css?v=26">
+    <script>window.MEMORA_APP_VERSION = "2.6.2";</script>
+    <link rel="stylesheet" href="index.css?v=27">
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 </head>
 <body>
     <div id="web-closed-screen" class="web-closed hidden">
-        <h2>Memora is closed</h2>
-        <p>It was turned off from Telegram. Send <strong>/openweb</strong> to the Memora bot and this page opens again on its own.</p>
-        <button type="button" id="web-closed-retry" class="btn-secondary">Check again</button>
+        <h2>ميمورا مقفولة</h2>
+        <p dir="auto">اتقفلت من تليجرام. ابعت <strong>/openweb</strong> لبوت ميمورا، والصفحة هتفتح لوحدها تاني.</p>
+        <button type="button" id="web-closed-retry" class="btn-secondary">جرّب تاني</button>
     </div>
 
     <main class="app">
         <div id="update-banner" class="update-banner card-surface hidden">
             <div class="update-text">
-                <strong id="update-title">New Update Available</strong>
+                <strong id="update-title" dir="auto">فيه تحديث جديد</strong>
                 <p id="update-notes"></p>
                 <p id="app-update-line" class="update-app-line hidden"></p>
             </div>
             <div class="update-actions">
-                <button type="button" id="apply-update-btn" class="btn-primary">Update Now</button>
-                <button type="button" id="app-update-btn" class="btn-secondary hidden">Download &amp; install</button>
+                <button type="button" id="apply-update-btn" class="btn-primary">حدّث دلوقتي</button>
+                <button type="button" id="app-update-btn" class="btn-secondary hidden">نزّل وسطّب</button>
             </div>
         </div>
 
@@ -44,104 +44,104 @@
                             <i id="update-dot" class="update-dot hidden" aria-hidden="true"></i>
                         </button>
                     </div>
-                    <h1>Memora Tasks</h1>
-                    <p class="subtitle">Location-based tasks that remind you when you get close</p>
+                    <h1 dir="auto">مهام ميمورا</h1>
+                    <p class="subtitle" dir="auto">مهام بالموقع، تفكّرك لما تقرب من المكان</p>
                 </div>
             </div>
 
             <div id="user-bar" class="user-bar hidden">
                 <span id="user-greeting" class="user-name"></span>
-                <button type="button" id="admin-toggle-btn" class="btn-secondary hidden">Admin</button>
-                <button type="button" id="theme-btn" class="btn-secondary" title="Dark / Light">Light</button>
-                <button type="button" id="signout-btn" class="btn-secondary">Sign Out</button>
+                <button type="button" id="admin-toggle-btn" class="btn-secondary hidden">أدمن</button>
+                <button type="button" id="theme-btn" class="btn-secondary" title="ليلي / نهاري">نهاري</button>
+                <button type="button" id="signout-btn" class="btn-secondary">خروج</button>
             </div>
         </header>
 
         <!-- Auth View (Log In / Sign Up) -->
         <section id="auth-view" class="auth-card card-surface">
             <div class="auth-guest">
-                <p class="auth-guest-text" id="auth-guest-text">Sign in to load your tasks. Or look around as a guest, with tasks kept only on this phone.</p>
-                <button type="button" id="guest-btn" class="btn-primary">Continue as guest</button>
-                <p class="auth-or"><span>or sign in</span></p>
+                <p class="auth-guest-text" id="auth-guest-text" dir="auto">سجّل دخول عشان تحمّل مهامك، أو اتفرّج كضيف ومهامك تفضل على الموبايل ده بس.</p>
+                <button type="button" id="guest-btn" class="btn-primary">كمّل كضيف</button>
+                <p class="auth-or"><span>أو سجّل دخول</span></p>
             </div>
 
             <div class="auth-tabs">
-                <button type="button" class="auth-tab active" data-mode="login">Log In</button>
-                <button type="button" class="auth-tab" data-mode="signup">Sign Up</button>
+                <button type="button" class="auth-tab active" data-mode="login">دخول</button>
+                <button type="button" class="auth-tab" data-mode="signup">حساب جديد</button>
             </div>
 
             <form id="auth-form" class="auth-form">
                 <input
                     id="auth-identifier"
                     type="text"
-                    placeholder="Email or Username"
+                    placeholder="الإيميل أو اسم المستخدم"
                     autocomplete="username"
                     required
                 >
                 <input
                     id="auth-username"
                     type="text"
-                    placeholder="Username"
+                    placeholder="اسم المستخدم"
                     autocomplete="username"
                     class="hidden"
                 >
                 <input
                     id="auth-email"
                     type="email"
-                    placeholder="Email Address"
+                    placeholder="الإيميل"
                     autocomplete="email"
                     class="hidden"
                 >
                 <input
                     id="auth-phone"
                     type="tel"
-                    placeholder="Phone Number (optional)"
+                    placeholder="رقم الموبايل (اختياري)"
                     autocomplete="tel"
                     class="hidden"
                 >
                 <input
                     id="auth-password"
                     type="password"
-                    placeholder="Password (min 10 characters)"
+                    placeholder="الباسورد (١٠ حروف على الأقل)"
                     autocomplete="current-password"
                     required
                 >
                 <p id="auth-error" class="auth-error hidden" dir="auto"></p>
                 <div id="auth-retry-row" class="auth-retry hidden">
-                    <button type="button" id="auth-retry-btn" class="btn-secondary">Retry</button>
+                    <button type="button" id="auth-retry-btn" class="btn-secondary">جرّب تاني</button>
                 </div>
                 <button type="submit" id="auth-submit-btn" class="btn-primary">
-                    <span class="btn-label">Log In</span>
+                    <span class="btn-label">دخول</span>
                     <span class="spinner hidden" aria-hidden="true"></span>
                 </button>
             </form>
 
             <form id="otp-form" class="auth-form hidden">
-                <p id="otp-info" class="otp-info">
-                    A 6-digit verification code has been sent to your WhatsApp. Enter it below:
+                <p id="otp-info" class="otp-info" dir="auto">
+                    بعتنالك كود من ٦ أرقام على واتساب. اكتبه تحت:
                 </p>
                 <input
                     id="auth-otp"
                     type="text"
                     inputmode="numeric"
                     maxlength="6"
-                    placeholder="Enter 6-digit code"
+                    placeholder="اكتب الكود (٦ أرقام)"
                     autocomplete="one-time-code"
                     required
                 >
                 <p id="otp-error" class="auth-error hidden" dir="auto"></p>
                 <div id="otp-retry-row" class="auth-retry hidden">
-                    <button type="button" id="otp-retry-btn" class="btn-secondary">Retry</button>
+                    <button type="button" id="otp-retry-btn" class="btn-secondary">جرّب تاني</button>
                 </div>
-                <button type="submit" id="verify-otp-btn" class="btn-primary">Verify & Enter</button>
-                <button type="button" id="back-auth-btn" class="btn-secondary">Back</button>
+                <button type="submit" id="verify-otp-btn" class="btn-primary">تأكيد ودخول</button>
+                <button type="button" id="back-auth-btn" class="btn-secondary">رجوع</button>
             </form>
         </section>
 
         <!-- Loading Screen -->
         <section id="loading-view" class="loading-card card-surface hidden">
             <span class="spinner lg" aria-hidden="true"></span>
-            <p>Loading your workspace...</p>
+            <p dir="auto">بنجهّز شغلك…</p>
         </section>
 
         <!-- Main App View -->
@@ -149,23 +149,23 @@
             <section class="stats-row">
                 <div class="stat-pill">
                     <span id="total-count">0</span>
-                    <small>Tasks</small>
+                    <small dir="auto">المهام</small>
                 </div>
                 <div class="stat-pill accent">
                     <span id="done-count">0</span>
-                    <small>Done</small>
+                    <small dir="auto">خلصت</small>
                 </div>
                 <div class="stat-pill">
                     <span id="active-count">0</span>
-                    <small>Active</small>
+                    <small dir="auto">شغّالة</small>
                 </div>
                 <div class="stat-pill">
                     <span id="overdue-count">0</span>
-                    <small>Overdue</small>
+                    <small dir="auto">فاتت</small>
                 </div>
                 <div class="stat-pill accent">
                     <span id="percent-count">0%</span>
-                    <small>Done rate</small>
+                    <small dir="auto">نسبة الإنجاز</small>
                 </div>
                 <div class="stats-progress" aria-hidden="true"><span id="stats-progress-fill"></span></div>
             </section>
@@ -174,15 +174,15 @@
                 <div class="perm-info">
                     <div class="perm-item">
                         <span class="dot" id="loc-dot"></span>
-                        <span id="loc-status">Location: Not enabled</span>
+                        <span id="loc-status" dir="auto">الموقع: مش مفعّل</span>
                     </div>
                     <div class="perm-item">
                         <span class="dot" id="notif-dot"></span>
-                        <span id="notif-status">Notifications: Not enabled</span>
+                        <span id="notif-status" dir="auto">الإشعارات: مش مفعّلة</span>
                     </div>
                 </div>
                 <button type="button" id="enable-perms-btn" class="btn-secondary">
-                    Enable Location & Alerts
+                    فعّل الموقع والإشعارات
                 </button>
             </section>
 
@@ -232,9 +232,9 @@
                         </div>
 
                         <div class="form-row location-row coords-row">
-                            <input id="task-lat" type="number" step="any" placeholder="خط العرض" title="Latitude">
-                            <input id="task-lng" type="number" step="any" placeholder="خط الطول" title="Longitude">
-                            <input id="task-radius" type="number" min="20" value="200" placeholder="النطاق (متر)" title="Alert radius in meters">
+                            <input id="task-lat" type="number" step="any" placeholder="خط العرض" title="خط العرض">
+                            <input id="task-lng" type="number" step="any" placeholder="خط الطول" title="خط الطول">
+                            <input id="task-radius" type="number" min="20" value="200" placeholder="النطاق (متر)" title="مسافة التنبيه بالمتر">
                         </div>
 
                         <div class="form-row">
@@ -255,85 +255,85 @@
             <div id="alert-box" class="alert-box hidden"></div>
 
             <section class="toolbar">
-                <input id="search-input" class="search-input" type="search" placeholder="Search tasks..." autocomplete="off">
+                <input id="search-input" class="search-input" type="search" placeholder="دوّر على مهمة…" autocomplete="off">
                 <div class="filters">
-                    <button type="button" class="filter-btn active" data-filter="all">All</button>
-                    <button type="button" class="filter-btn" data-filter="active">Active</button>
-                    <button type="button" class="filter-btn" data-filter="done">Done</button>
+                    <button type="button" class="filter-btn active" data-filter="all">الكل</button>
+                    <button type="button" class="filter-btn" data-filter="active">شغّالة</button>
+                    <button type="button" class="filter-btn" data-filter="done">خلصت</button>
                 </div>
-                <button type="button" id="quick-add-btn" class="btn-secondary">Add New Task</button>
-                <button type="button" id="export-btn" class="btn-secondary">Export</button>
-                <button type="button" id="import-btn" class="btn-secondary">Import</button>
+                <button type="button" id="quick-add-btn" class="btn-secondary">مهمة جديدة</button>
+                <button type="button" id="export-btn" class="btn-secondary">تصدير</button>
+                <button type="button" id="import-btn" class="btn-secondary">استيراد</button>
                 <input id="import-file" type="file" accept="application/json,.json" class="hidden">
             </section>
 
             <section id="admin-panel" class="admin-panel card-surface hidden">
                 <div class="admin-header">
-                    <h2>Admin Control Center (12 Tools)</h2>
+                    <h2 dir="auto">لوحة التحكم (١٢ أداة)</h2>
                     <span id="system-version-badge" class="tag">v2.4.0</span>
                 </div>
-                <p id="server-indicator" class="server-indicator"><span class="dot"></span><span id="server-indicator-text">Checking server...</span></p>
+                <p id="server-indicator" class="server-indicator"><span class="dot"></span><span id="server-indicator-text" dir="auto">بيفحص السيرفر…</span></p>
                 <div class="server-check">
-                    <button type="button" id="server-check-btn" class="btn-secondary">Run server check</button>
-                    <pre id="server-check-result" class="server-check-result">Not run yet.</pre>
+                    <button type="button" id="server-check-btn" class="btn-secondary">افحص السيرفر</button>
+                    <pre id="server-check-result" class="server-check-result" dir="auto">لسه ما اتعملش.</pre>
                 </div>
                 <div class="admin-stats" id="admin-stats"></div>
 
                 <div class="tools-grid">
                     <div class="tool-box">
-                        <h3>1. Server & Failover URLs</h3>
-                        <input id="tool-primary-url" type="url" placeholder="Client Primary Server URL (optional)">
-                        <input id="tool-backup-url" type="url" placeholder="Backup Server URL (BACKUP_URL)">
-                        <input id="tool-port" type="number" placeholder="Server Port (e.g. 3000)">
-                        <button type="button" id="tool-save-servers" class="btn-primary">Save & Switch Server</button>
+                        <h3 dir="auto">١. روابط السيرفر والبديل</h3>
+                        <input id="tool-primary-url" type="url" placeholder="رابط السيرفر الأساسي (اختياري)">
+                        <input id="tool-backup-url" type="url" placeholder="رابط السيرفر الاحتياطي (BACKUP_URL)">
+                        <input id="tool-port" type="number" placeholder="بورت السيرفر (مثلاً 3000)">
+                        <button type="button" id="tool-save-servers" class="btn-primary">احفظ وبدّل السيرفر</button>
                     </div>
 
                     <div class="tool-box">
-                        <h3>2. Auth & Bot Toggles</h3>
-                        <label class="toggle-row"><input type="checkbox" id="tool-allow-signup"> Allow Public Sign Up</label>
-                        <label class="toggle-row"><input type="checkbox" id="tool-require-otp"> Require WhatsApp OTP</label>
-                        <label class="toggle-row"><input type="checkbox" id="tool-enable-wa"> Enable WhatsApp Bot</label>
-                        <input id="tool-wa-phone" type="text" placeholder="WhatsApp Bot Phone (2011...)">
-                        <button type="button" id="tool-save-toggles" class="btn-secondary">Save Auth & Bot Settings</button>
+                        <h3 dir="auto">٢. الدخول والبوت</h3>
+                        <label class="toggle-row"><input type="checkbox" id="tool-allow-signup"> اسمح بحسابات جديدة</label>
+                        <label class="toggle-row"><input type="checkbox" id="tool-require-otp"> اطلب كود واتساب</label>
+                        <label class="toggle-row"><input type="checkbox" id="tool-enable-wa"> فعّل بوت واتساب</label>
+                        <input id="tool-wa-phone" type="text" placeholder="رقم بوت واتساب (2011...)">
+                        <button type="button" id="tool-save-toggles" class="btn-secondary">احفظ الإعدادات</button>
                     </div>
 
                     <div class="tool-box">
-                        <h3>3. Telegram Bot Control</h3>
-                        <input id="tool-tg-token" type="password" placeholder="New Telegram Bot Token (optional)">
-                        <input id="tool-tg-msg" type="text" placeholder="Test message to Telegram...">
+                        <h3 dir="auto">٣. بوت تليجرام</h3>
+                        <input id="tool-tg-token" type="password" placeholder="توكن بوت تليجرام الجديد (اختياري)">
+                        <input id="tool-tg-msg" type="text" placeholder="رسالة تجربة على تليجرام…">
                         <div class="tool-actions">
-                            <button type="button" id="tool-save-tg" class="btn-secondary">Save Token</button>
-                            <button type="button" id="tool-send-tg" class="btn-primary">Send Telegram Alert</button>
+                            <button type="button" id="tool-save-tg" class="btn-secondary">احفظ التوكن</button>
+                            <button type="button" id="tool-send-tg" class="btn-primary">ابعت تنبيه تليجرام</button>
                         </div>
                     </div>
 
                     <div class="tool-box">
-                        <h3>4. Create User / Admin</h3>
-                        <input id="tool-new-username" type="text" placeholder="Username">
-                        <input id="tool-new-email" type="email" placeholder="Email">
-                        <input id="tool-new-pass" type="password" placeholder="Password">
+                        <h3 dir="auto">٤. اعمل حساب / أدمن</h3>
+                        <input id="tool-new-username" type="text" placeholder="اسم المستخدم">
+                        <input id="tool-new-email" type="email" placeholder="الإيميل">
+                        <input id="tool-new-pass" type="password" placeholder="الباسورد">
                         <select id="tool-new-role">
-                            <option value="user">Role: User</option>
-                            <option value="admin">Role: Admin</option>
+                            <option value="user">النوع: مستخدم</option>
+                            <option value="admin">النوع: أدمن</option>
                         </select>
-                        <button type="button" id="tool-add-user" class="btn-primary">+ Create Account</button>
+                        <button type="button" id="tool-add-user" class="btn-primary">+ اعمل حساب</button>
                     </div>
                 </div>
 
                 <div class="usb-log-box">
                     <div class="admin-header">
-                        <h3>Flash Drive Access Log</h3>
-                        <button type="button" id="usb-log-refresh" class="btn-secondary">Refresh</button>
+                        <h3 dir="auto">سجل دخول الفلاشة</h3>
+                        <button type="button" id="usb-log-refresh" class="btn-secondary">حدّث</button>
                     </div>
-                    <div id="usb-log-summary" class="admin-stats">No access attempts recorded yet.</div>
+                    <div id="usb-log-summary" class="admin-stats" dir="auto">مفيش محاولات دخول لسه.</div>
                     <div id="usb-log-list" class="usb-log-list"></div>
                 </div>
 
                 <div class="tool-actions">
-                    <button type="button" id="tool-sync-now" class="btn-secondary">Sync DB to Backup</button>
-                    <button type="button" id="tool-export-db" class="btn-secondary">Export DB Backup</button>
-                    <button type="button" id="tool-check-update" class="btn-secondary">Check Updates</button>
-                    <button type="button" id="tool-restart-srv" class="btn-secondary">Restart Server</button>
+                    <button type="button" id="tool-sync-now" class="btn-secondary">زامن الداتابيز بالاحتياطي</button>
+                    <button type="button" id="tool-export-db" class="btn-secondary">نزّل نسخة من الداتابيز</button>
+                    <button type="button" id="tool-check-update" class="btn-secondary">افحص التحديثات</button>
+                    <button type="button" id="tool-restart-srv" class="btn-secondary">أعد تشغيل السيرفر</button>
                 </div>
 
                 <div class="admin-users" id="admin-users"></div>
