@@ -430,6 +430,11 @@ button:disabled {
     cursor: not-allowed;
 }
 
+.btn-primary:disabled {
+    opacity: 0.4;
+    filter: saturate(0.5);
+}
+
 button:active:not(:disabled) {
     transform: translateY(1px);
 }
@@ -1225,6 +1230,12 @@ body.light .card {
 .radius-hint b {
     color: var(--accent);
     font-weight: 600;
+}
+
+.guest-limit-hint {
+    margin: 12px 0 0;
+    text-align: center;
+    color: var(--warning);
 }
 
 .location-meta {

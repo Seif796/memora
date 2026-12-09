@@ -141,6 +141,8 @@ const guestNameForm = document.getElementById('guest-name-form');
 const guestNameInput = document.getElementById('guest-name-input');
 const guestNameError = document.getElementById('guest-name-error');
 const guestNameCancel = document.getElementById('guest-name-cancel');
+const guestLimitHint = document.getElementById('guest-limit-hint');
+const taskSubmitBtn = document.getElementById('task-submit-btn');
 const authOrLine = document.getElementById('auth-or-line');
 const authGuestText = document.getElementById('auth-guest-text');
 const authTabsContainer = document.querySelector('.auth-tabs');
@@ -374,6 +376,10 @@ async function attemptRequest(base, path, options, headers, attemptMs) {
 // Guest mode: no account, no server. Everything stays in this phone's storage.
 let guestMode = false;
 const GUEST_TASKS_KEY = 'memora_guest_tasks';
+// A guest gets two tasks, and deleting one does not hand the slot back: the count is how
+// many he has ever added on this phone, not how many are on the screen.
+const GUEST_CREATED_KEY = 'memora_guest_created';
+const GUEST_TASK_LIMIT = 2;
 const SIGNED_OUT_KEY = 'memora_signed_out';
 
 function guestTasks() {
@@ -389,6 +395,41 @@ function saveGuestTasks(list) {
     localStorage.setItem(GUEST_TASKS_KEY, JSON.stringify(list));
 }
 
+function guestCreatedCount() {
+    try {
+        const raw = localStorage.getItem(GUEST_CREATED_KEY);
+        if (raw !== null) return Math.max(0, parseInt(raw, 10) || 0);
+        // First run after this build: the tasks already on the phone count as his two.
+        return guestTasks().length;
+    } catch (e) { return 0; }
+}
+
+function guestSlotsLeft() {
+    return Math.max(0, GUEST_TASK_LIMIT - guestCreatedCount());
+}
+
+function setGuestCreatedCount(n) {
+    try { localStorage.setItem(GUEST_CREATED_KEY, String(Math.max(0, n))); } catch (e) {}
+}
+
+function updateGuestLimitHint() {
+    if (!guestLimitHint) return;
+    if (!guestMode) {
+        guestLimitHint.classList.add('hidden');
+        if (taskSubmitBtn) taskSubmitBtn.disabled = false;
+        return;
+    }
+    const left = guestSlotsLeft();
+    guestLimitHint.classList.remove('hidden');
+    if (left > 0) {
+        guestLimitHint.textContent = `فاضل لك ${left} من ${GUEST_TASK_LIMIT} مهام في وضع الضيف.`;
+        if (taskSubmitBtn) taskSubmitBtn.disabled = false;
+    } else {
+        guestLimitHint.textContent = `خلصت مهمتين الضيف. سجّل دخول عشان تضيف من غير حدود — المهمتين مش بيرجعوا لو مسحت واحدة.`;
+        if (taskSubmitBtn) taskSubmitBtn.disabled = true;
+    }
+}
+
 function guestApi(path, options = {}) {
     const method = (options.method || 'GET').toUpperCase();
     const body = options.body ? JSON.parse(options.body) : {};
@@ -402,6 +443,11 @@ function guestApi(path, options = {}) {
     }
 
     if (path === '/api/tasks' && method === 'POST') {
+        if (guestSlotsLeft() <= 0) {
+            const limitErr = new Error('الضيف ليه مهمتين بس. سجّل دخول عشان تضيف من غير حدود.');
+            limitErr.guestLimit = true;
+            throw limitErr;
+        }
         const task = {
             id: Date.now(),
             title: String(body.title || '').trim().slice(0, 200),
@@ -415,9 +461,11 @@ function guestApi(path, options = {}) {
             notified: false,
             createdAt: new Date().toISOString()
         };
+        const usedBefore = guestCreatedCount();
         const list = guestTasks();
         list.unshift(task);
         saveGuestTasks(list);
+        setGuestCreatedCount(usedBefore + 1);
         return { task };
     }
 
@@ -734,6 +782,7 @@ function continueAsGuest(name) {
     if (signoutBtn) signoutBtn.textContent = 'دخول';
     renderTasks();
     updateStats();
+    updateGuestLimitHint();
     requestPermissions();
     showBanner('إنت بتتفرّج كضيف يا ' + who + '. مهامك بتفضل على الموبايل ده.');
 }
@@ -2263,6 +2312,7 @@ function renderTasks() {
                 await api(`/api/tasks/${task.id}`, { method: 'DELETE' });
                 tasks = tasks.filter((t) => t.id !== task.id);
                 renderTasks();
+                updateGuestLimitHint();
             });
 
             actions.append(toggleBtn, deleteBtn);
@@ -2378,6 +2428,7 @@ taskForm.addEventListener('submit', async (e) => {
 
         checkNearbyTasks();
         renderTasks();
+        updateGuestLimitHint();
     } catch (err) {
         if (err && err.offline) {
             showServerDownBanner();
