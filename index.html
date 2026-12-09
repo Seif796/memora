@@ -8,7 +8,7 @@
     <link rel="apple-touch-icon" href="favicon.png">
     <link rel="manifest" href="manifest.json">
     <script>window.MEMORA_APP_VERSION = "";</script>
-    <link rel="stylesheet" href="index.css?v=16">
+    <link rel="stylesheet" href="index.css?v=17">
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 </head>
 <body>
@@ -33,7 +33,10 @@
 
         <header class="header">
             <div class="brand">
-                <img id="brand-logo" class="brand-logo" src="logo.png" alt="Memora logo" width="64" height="64" onerror="this.classList.add('hidden')">
+                <span class="brand-logo-wrap">
+                    <img id="brand-logo" class="brand-logo" src="logo.png" alt="Memora logo" width="64" height="64" onerror="this.classList.add('hidden')">
+                    <span class="logo-done" aria-hidden="true">Done</span>
+                </span>
                 <div class="brand-text">
                     <div class="brand-tags">
                         <span class="badge">Memora</span>
@@ -383,6 +386,6 @@
     </div>
 
     <script src="vendor/leaflet/leaflet.js"></script>
-    <script src="app.js?v=17"></script>
+    <script src="app.js?v=18"></script>
 </body>
 </html>
