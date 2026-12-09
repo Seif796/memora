@@ -900,6 +900,17 @@ function hasBackgroundCheck() {
     }, () => { backgroundCheck = false; return false; });
 }
 if (systemVersionBadge && APP_VERSION) systemVersionBadge.textContent = `v${APP_VERSION}`;
+// A page that arrived through an in-app update can be newer than the APK underneath it, and
+// the background check lives in the APK. Say it once instead of letting him believe the
+// notification is on when it is not.
+if (nativeMemoraInstall()) {
+    hasBackgroundCheck().then((enabled) => {
+        if (enabled) return;
+        try {
+            showBanner('الإشعارات في الخلفية محتاجة تسطيب الـ APK مرة واحدة. نزّله من تيليجرام.');
+        } catch (e) {}
+    });
+}
 const appUpdateLine = document.getElementById('app-update-line');
 const appUpdateBtn = document.getElementById('app-update-btn');
 
