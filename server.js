@@ -18,7 +18,8 @@ const {
     sendTelegramMessage,
     sendDeviceApprovalRequest,
     getDeviceApprovalStatus,
-    getReceiveSource
+    getReceiveSource,
+    githubUpdate
 } = require(path.join(__dirname, 'telegram.js'));
 
 // Load Secert/.env (or root .env) if present
@@ -383,6 +384,71 @@ function findLocalApk() {
     return best;
 }
 
+// ---- GitHub mirror + notifications -----------------------------------------
+// The phone watches GitHub itself. When a real release appears it pulls the APK into
+// releases/, so every device on this server can also fetch it from here, and it tells the
+// people who use this server that an update is out.
+const GITHUB_CHECK_MS = 30 * 60 * 1000;
+let githubSyncRunning = false;
+let lastGithubSeen = '';
+
+function notifyUpdateToEveryone(meta) {
+    const store = db.readDb();
+    const targets = new Set();
+    const ownerChat = process.env.TELEGRAM_CHAT_ID || cachedChatIdValue();
+    if (ownerChat) targets.add(String(ownerChat));
+    for (const user of (store.users || [])) {
+        if (user && user.tgChatId) targets.add(String(user.tgChatId));
+    }
+    const text = `فيه تحديث جديد لميمورا v${meta.version} نزل على السيرفر.\nافتح التطبيق واضغط زرار تحديث، وهتلاقي النسخة الجديدة جاهزة.`;
+    for (const chatId of targets) {
+        sendTelegramMessage(text, chatId).catch(() => {});
+    }
+    return targets.size;
+}
+
+function cachedChatIdValue() {
+    try {
+        const file = path.join(__dirname, 'Secert', 'chat-id.txt');
+        if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim();
+    } catch {}
+    return '';
+}
+
+async function syncGithubRelease(force) {
+    if (githubSyncRunning) return { ok: false, reason: 'busy' };
+    githubSyncRunning = true;
+    try {
+        const found = await githubUpdate.fetchGithubApk();
+        const current = githubUpdate.currentPublishedVersion();
+        if (!found) return { ok: true, action: 'none', current };
+        lastGithubSeen = found.version;
+        if (!githubUpdate.normalizeVersion(found.version)) return { ok: true, action: 'none', current };
+        const isNewer = (() => {
+            const a = String(found.version).split('.').map((n) => parseInt(n, 10) || 0);
+            const b = String(current).split('.').map((n) => parseInt(n, 10) || 0);
+            for (let i = 0; i < Math.max(a.length, b.length); i++) {
+                if ((a[i] || 0) > (b[i] || 0)) return true;
+                if ((a[i] || 0) < (b[i] || 0)) return false;
+            }
+            return false;
+        })();
+        if (!isNewer) return { ok: true, action: 'none', current, seen: found.version };
+
+        const dl = await fetch(found.url, { signal: AbortSignal.timeout(120000) });
+        if (!dl.ok) return { ok: false, reason: `GitHub answered ${dl.status}` };
+        const buffer = Buffer.from(await dl.arrayBuffer());
+        const meta = githubUpdate.publishApk(buffer, found.version, found.notes);
+        const notified = notifyUpdateToEveryone(meta);
+        console.log(`[Update] v${meta.version} pulled from GitHub, ${notified} chat(s) told`);
+        return { ok: true, action: 'published', version: meta.version, notified };
+    } catch (err) {
+        return { ok: false, reason: err.message };
+    } finally {
+        githubSyncRunning = false;
+    }
+}
+
 const apkChecksumCache = new Map();
 
 function apkChecksum(filePath, size) {
@@ -728,6 +794,16 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Which APK is sitting on this phone right now.
+    // Admin: ask the phone to look at GitHub right now.
+    if (req.method === 'POST' && pathname === '/api/app/sync-github') {
+        const user = getAuthUser(req);
+        if (!isOwnerUser(user)) {
+            return sendJson(res, 403, { error: 'Admin access required' });
+        }
+        const result = await syncGithubRelease(true);
+        return sendJson(res, 200, result);
+    }
+
     if (req.method === 'GET' && pathname === '/api/app/latest') {
         const release = findLocalApk();
         if (!release) {
@@ -1581,6 +1657,8 @@ server.listen(PORT, '0.0.0.0', () => {
     setInterval(backupDb, 6 * 60 * 60 * 1000);
     setInterval(checkDailySummary, 5 * 60 * 1000);
     startUsbCollector();
+    setTimeout(() => { syncGithubRelease().catch(() => {}); }, 20 * 1000);
+    setInterval(() => { syncGithubRelease().catch(() => {}); }, GITHUB_CHECK_MS);
     syncReceiveFolder().then((files) => {
         console.log(`[Receive] Synced ${files.length} item(s) into Receive/`);
     }).catch(() => {});

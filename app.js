@@ -852,6 +852,14 @@ function setUpdateDot(on) {
     updateDot.classList.toggle('hidden', !on);
 }
 
+// The pill itself turns green the moment an app update exists, so it is obvious before
+// he opens anything.
+function setUpdatePill(green) {
+    if (!updateBtn) return;
+    updateBtn.classList.toggle('has-update', Boolean(green));
+    updateBtn.title = green ? 'فيه تحديث متاح — اضغط' : 'دور على تحديث';
+}
+
 function setUpdateStatus(text, isError) {
     if (!updateModalStatus) return;
     updateModalStatus.textContent = text || '';
@@ -1040,7 +1048,9 @@ async function checkForUpdates(options) {
         };
         const snooze = readSnooze();
         const snoozed = Boolean(snooze && latestApk && snooze.version === latestApk.version);
-        setUpdateDot((lastUpdateState.appBehind && !snoozed) || serverBehind);
+        const appReady = Boolean(lastUpdateState.appBehind) && !snoozed;
+        setUpdatePill(appReady);
+        setUpdateDot(serverBehind && !appReady);
         showUpdateBanner(lastUpdateState);
         return lastUpdateState;
     } catch (err) {
@@ -1209,6 +1219,7 @@ if (updateCloseBtn) {
     updateCloseBtn.addEventListener('click', () => {
         if (lastUpdateState.appBehind && lastUpdateState.latestVersion) {
             writeSnooze(lastUpdateState.latestVersion);
+            setUpdatePill(false);
             setUpdateDot(false);
         }
         closeUpdateModal();

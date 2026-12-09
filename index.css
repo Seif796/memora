@@ -1734,3 +1734,22 @@ body.light .update-progress {
 }
 
 
+
+/* the pill goes green the moment an update is waiting */
+.update-btn.has-update {
+    background: rgba(74, 222, 128, 0.18);
+    border-color: rgba(74, 222, 128, 0.55);
+    color: #4ade80;
+    animation: updatePillPulse 2.2s ease-in-out infinite;
+}
+
+@keyframes updatePillPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.35); }
+    50% { box-shadow: 0 0 0 5px rgba(74, 222, 128, 0); }
+}
+
+body.light .update-btn.has-update {
+    background: rgba(22, 163, 74, 0.14);
+    border-color: rgba(22, 163, 74, 0.5);
+    color: #15803d;
+}

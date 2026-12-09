@@ -935,6 +935,7 @@ function initTelegramBot() {
 
 module.exports = {
     __update: { fetchGithubApk, uploadUpdateFromGithub, publishApk, currentPublishedVersion, normalizeVersion },
+    githubUpdate: { fetchGithubApk, publishApk, currentPublishedVersion, normalizeVersion },
     runTextCommand,
     initTelegramBot,
     sendTelegramMessage,
