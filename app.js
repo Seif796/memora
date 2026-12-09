@@ -825,6 +825,7 @@ let installEventsWired = false;
 let lastUpdateState = { appBehind: false, serverBehind: false, latestVersion: '', notes: '', source: '' };
 let lastGithubApk = null;
 let githubCheckedAt = 0;
+let githubAnswered = false;
 const SNOOZE_KEY = 'memora_update_snooze';
 const SNOOZE_MS = 6 * 60 * 60 * 1000; // "استنى" hides the dot for six hours, not the update
 
@@ -931,9 +932,9 @@ async function githubLatestApk() {
     const res = await fetchWithTimeout(GITHUB_API, {
         headers: { Accept: 'application/vnd.github+json' }
     }, 9000);
-    if (!res || !res.ok) return null;
+    if (!res || !res.ok) return { ok: false, best: null };
     const list = await res.json();
-    if (!Array.isArray(list)) return null;
+    if (!Array.isArray(list)) return { ok: false, best: null };
     let best = null;
     for (const release of list) {
         if (!release || release.draft || release.prerelease) continue;
@@ -960,7 +961,7 @@ async function githubLatestApk() {
             }
         }
     }
-    return best;
+    return { ok: true, best };
 }
 
 // Look for an update. GitHub first, because that works with the phone's server off; the
@@ -975,7 +976,10 @@ async function checkForUpdates(options) {
         if (force || !githubCheckedAt || (Date.now() - githubCheckedAt > GITHUB_RECHECK_MS)) {
             try {
                 const fresh = await githubLatestApk();
-                if (fresh) github = fresh;
+                if (fresh && fresh.ok) {
+                    githubAnswered = true;
+                    github = fresh.best;
+                }
             } catch (err) {
                 // Offline, or GitHub is unreachable: keep whatever we knew before.
             }
@@ -1008,7 +1012,9 @@ async function checkForUpdates(options) {
                 }
             }
         } catch (err) {}
-        if (server && APP_VERSION && versionIsNewer(server.version, APP_VERSION)) {
+        // GitHub is the source of truth once it answers. The phone's folder can hold an old
+        // file someone left there, and that must never beat a real release.
+        if (!githubAnswered && server && APP_VERSION && versionIsNewer(server.version, APP_VERSION)) {
             candidates.push(server);
         }
 
