@@ -29,7 +29,7 @@
     ],
     "win": {
       "target": [
-        "portable"
+        "nsis"
       ],
       "artifactName": "MemoraControl-Setup-${version}.exe",
       "signAndEditExecutable": false,
@@ -40,8 +40,16 @@
       "en-US",
       "ar"
     ],
-    "portable": {
-      "artifactName": "MemoraControl-Setup-${version}.exe"
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Memora Control",
+      "artifactName": "MemoraControl-Setup-${version}.exe",
+      "deleteAppDataOnUninstall": false
     }
   }
 }

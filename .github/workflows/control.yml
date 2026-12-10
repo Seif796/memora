@@ -1,0 +1,93 @@
+name: Control EXE
+
+# Builds the Memora Control installer on a Windows runner, so a control update can be
+# published without his laptop. The installer creates the desktop shortcut and the Start menu
+# entry. Nothing is published unless the run is started with publish=true: that creates the
+# control-v<version> release and attaches the installer plus its fingerprint. advertise=true
+# also points version.json at it, which is what makes every installed control app offer it.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish: create the control-v<version> release and attach the installer"
+        type: boolean
+        default: false
+      advertise:
+        description: "Advertise: point version.json at this build so installed apps offer it"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Read the control version
+        id: v
+        shell: pwsh
+        run: |
+          $v = (Get-Content control/package.json -Raw | ConvertFrom-Json).version
+          if (-not $v) { throw "control/package.json has no version" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "control $v"
+
+      - name: Install build tools
+        working-directory: control
+        run: npm install --no-audit --no-fund
+
+      - name: Build the installer
+        working-directory: control
+        run: npx electron-builder --win --publish never
+
+      - name: Fingerprint the installer
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem control/dist/*.exe | Select-Object -First 1
+          if (-not $exe) { throw "electron-builder produced no exe" }
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($exe.Name)" | Out-File -Encoding ascii "$($exe.FullName).sha256"
+          Write-Host "$($exe.Name) $hash"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: memora-control-${{ steps.v.outputs.version }}
+          path: |
+            control/dist/*.exe
+            control/dist/*.sha256
+
+      - name: Publish the release
+        if: github.event.inputs.publish == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.v.outputs.version }}"
+          $tag = "control-v$v"
+          $exe = "control/dist/MemoraControl-Setup-$v.exe"
+          if (-not (Test-Path $exe)) { throw "expected $exe" }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Memora Control $v" --notes "Memora Control $v"
+          }
+          gh release upload $tag $exe "$exe.sha256" --clobber
+
+      - name: Advertise the new build
+        if: github.event.inputs.publish == 'true' && github.event.inputs.advertise == 'true'
+        shell: pwsh
+        run: |
+          $v = "${{ steps.v.outputs.version }}"
+          $hash = (Get-FileHash "control/dist/MemoraControl-Setup-$v.exe" -Algorithm SHA256).Hash.ToLower()
+          node -e "const fs=require('fs');const p='version.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.controlVersion=process.argv[1];j.controlSha256=process.argv[2];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');" $v $hash
+          git config user.name "Memora bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add version.json
+          git commit -m "control $v advertised [skip ci]"
+          git push

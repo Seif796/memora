@@ -1029,6 +1029,11 @@ function setUpdatePill(green) {
     updateBtn.title = green ? 'فيه تحديث متاح — اضغط' : 'دور على تحديث';
 }
 
+// One tap runs both halves of an update, so the card needs to know a run is in flight and
+// needs to be able to wait for the phone's server to come back after it restarts.
+let updateBusy = false;
+const updatePause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 function setUpdateStatus(text, isError) {
     if (!updateModalStatus) return;
     updateModalStatus.textContent = text || '';
@@ -1270,6 +1275,25 @@ async function checkForUpdates(options) {
             serverBehind = Boolean(info.hasUpdate) && info.source !== 'apk';
         } catch (err) {}
 
+        // GitHub limits the app to 60 calls an hour per address, and when it refuses the
+        // interface half used to vanish silently: the card said "you are up to date" while the
+        // app was a version behind. The server already knows the published version, and every
+        // published version has its tag, so build the same candidate from there.
+        const serverVersion = normalizeVersion(serverLatest);
+        if (!latestApk && serverVersion && APP_VERSION && versionIsNewer(serverVersion, APP_VERSION)) {
+            latestApk = {
+                version: serverVersion,
+                tag: `v${serverVersion}`,
+                url: `${RAW_BASE}/v${serverVersion}/`,
+                fileName: `Memora-web-${serverVersion}.json`,
+                size: 0,
+                sha256: '',
+                notes: serverNotes,
+                source: 'server',
+                kind: 'ota'
+            };
+        }
+
         lastUpdateState = {
             appBehind: Boolean(latestApk),
             serverBehind,
@@ -1293,6 +1317,32 @@ async function checkForUpdates(options) {
 
 function renderUpdateDialog(state) {
     if (updateSpinner) updateSpinner.classList.add('hidden');
+    const bundleBehind = Boolean(state && state.appBehind);
+    const serverBehind = Boolean(state && state.serverBehind);
+    const desktopOnly = bundleBehind && latestApk && latestApk.kind === 'desktop';
+    // One card, one button, both halves. He should never meet a second «update the server»
+    // step: the same tap updates the server's files, pulls the interface and reopens the app.
+    if (!desktopOnly && (bundleBehind || serverBehind)) {
+        const version = String((state && state.latestVersion) || '').trim();
+        if (updateModalTitle) updateModalTitle.textContent = version ? `فيه تحديث جديد v${version}` : 'فيه تحديث جديد';
+        const halves = [];
+        if (serverBehind) halves.push('ملفات السيرفر');
+        if (bundleBehind) halves.push('الواجهة');
+        setUpdateStatus(`دوسة واحدة: بحدّث ${halves.join(' و')}، وبعدها التطبيق بيفتح نفسه على النسخة الجديدة. مفيش حاجة تانية هتعملها.`);
+        if (state && state.notes && updateModalNotes) {
+            updateModalNotes.textContent = state.notes;
+            updateModalNotes.classList.remove('hidden');
+        }
+        updateAction = 'full';
+        if (updateActionBtn) {
+            updateActionBtn.textContent = 'حدّث دلوقتي';
+            updateActionBtn.classList.remove('hidden');
+            updateActionBtn.disabled = false;
+        }
+        if (updateCloseBtn) updateCloseBtn.textContent = 'استنى';
+        showProgressBar(false);
+        return;
+    }
     if (state && state.appBehind) {
         if (updateModalTitle) updateModalTitle.textContent = `فيه تحديث جديد v${state.latestVersion}`;
         if (latestApk && latestApk.kind === 'ota') {
@@ -1518,6 +1568,113 @@ async function startDesktopUpdate() {
     }
 }
 
+// Waits for the phone's server to answer again after it restarts, and for it to report the
+// version we asked for. A server that never comes back is a failed half, not a silent one.
+async function waitForServerVersion(target) {
+    const started = Date.now();
+    const deadline = started + 90000;
+    while (Date.now() < deadline) {
+        await updatePause(1500);
+        const info = await fetchJson('/api/update/check', 5000).catch(() => null);
+        if (info) {
+            const current = normalizeVersion(info.currentVersion);
+            if (!target || (current && !versionIsNewer(target, current))) return true;
+        }
+        setProgress(4 + Math.min(0.9, (Date.now() - started) / 90000) * 42);
+    }
+    return false;
+}
+
+// One tap, both halves, in an order that cannot leave him stuck. The server's files go
+// first: if that half fails, the old interface is still talking to the old server, which is
+// a working pair, and the card says which half failed. The interface bundle only goes in
+// after the server is confirmed on the new version, because new files over an old server is
+// the mix that breaks buttons.
+async function startFullUpdate() {
+    if (updateBusy) return;
+    updateBusy = true;
+    if (updateActionBtn) updateActionBtn.disabled = true;
+    const state = lastUpdateState || {};
+    const target = normalizeVersion(state.latestVersion) || normalizeVersion(APP_VERSION);
+    let serverDone = !state.serverBehind;
+    let bundleDone = !state.appBehind;
+    let failure = '';
+
+    showProgressBar(true);
+    setProgress(3);
+
+    if (!serverDone) {
+        setUpdateStatus('١/٢ بحدّث ملفات السيرفر…');
+        try {
+            try {
+                await api('/api/update/apply', { method: 'POST' });
+            } catch (err) {
+                // The server drops the line on purpose while it restarts.
+            }
+            setUpdateStatus('السيرفر بيرجع…');
+            if (!(await waitForServerVersion(target))) failure = 'السيرفر مردّش على النسخة الجديدة بعد ما استنى دقيقة ونص';
+        } catch (err) {
+            failure = String((err && err.message) || 'مش عارف يحدّث السيرفر');
+        }
+        serverDone = !failure;
+    }
+
+    if (!serverDone) {
+        showProgressBar(false);
+        setUpdateStatus(`ملفات السيرفر ماحدثتش (${failure}). سيبت الواجهة زي ما هي عشان مفيش حاجة تتكسر. جرّب تاني.`, true);
+        updateAction = 'full-recheck';
+        if (updateActionBtn) {
+            updateActionBtn.textContent = 'جرّب تاني';
+            updateActionBtn.classList.remove('hidden');
+            updateActionBtn.disabled = false;
+        }
+        updateBusy = false;
+        return;
+    }
+
+    setProgress(50);
+    if (!bundleDone) {
+        setUpdateStatus('٢/٢ بنزّل الواجهة الجديدة…');
+        try {
+            const version = (latestApk && latestApk.version) || target;
+            const files = await fetchBundleFiles((latestApk && latestApk.tag) || `v${version}`, version);
+            setProgress(92);
+            setUpdateStatus('بثبّت الواجهة…');
+            if (!window.MemoraOta || typeof window.MemoraOta.install !== 'function') throw new Error('التحديث الجوّاني مش متاح في النسخة دي');
+            if (!window.MemoraOta.install({ version, files, notes: (latestApk && latestApk.notes) || '' })) throw new Error('مش قادر يخزّن التحديث على الموبايل');
+            bundleDone = true;
+        } catch (err) {
+            failure = String((err && err.message) || 'مش عارف ينزّل ملفات التحديث');
+        }
+    }
+
+    if (!bundleDone) {
+        showProgressBar(false);
+        setUpdateStatus(`السيرفر اتحدّث خلاص، بس الواجهة الجديدة مانزلتش (${failure}). جرّب تاني عشان تكمّل الواجهة.`, true);
+        updateAction = 'full-recheck';
+        if (updateActionBtn) {
+            updateActionBtn.textContent = 'جرّب تاني';
+            updateActionBtn.classList.remove('hidden');
+            updateActionBtn.disabled = false;
+        }
+        updateBusy = false;
+        return;
+    }
+
+    setProgress(100);
+    setUpdateStatus(`خلص. النسخة v${target} جاهزة — بفتحها دلوقتي.`);
+    updateAction = 'full-restart';
+    if (updateActionBtn) {
+        updateActionBtn.textContent = 'افتح النسخة الجديدة';
+        updateActionBtn.classList.remove('hidden');
+        updateActionBtn.disabled = false;
+    }
+    updateBusy = false;
+    setTimeout(() => {
+        try { window.location.reload(); } catch (err) {}
+    }, 1200);
+}
+
 async function startOtaUpdate() {
     if (!latestApk || latestApk.kind !== 'ota') return;
     if (!window.MemoraOta || typeof window.MemoraOta.install !== 'function') {
@@ -1601,6 +1758,9 @@ if (updateModal) {
 
 if (updateActionBtn) {
     updateActionBtn.addEventListener('click', () => {
+        if (updateAction === 'full') return startFullUpdate();
+        if (updateAction === 'full-recheck') return openUpdateDialog();
+        if (updateAction === 'full-restart') { window.location.reload(); return; }
         if (updateAction === 'install') return startAppInstall();
         if (updateAction === 'desktop') return startDesktopUpdate();
         if (updateAction === 'ota') return startOtaUpdate();
@@ -1623,7 +1783,7 @@ if (appUpdateBtn) {
     appUpdateBtn.addEventListener('click', openUpdateDialog);
 }
 
-applyUpdateBtn.addEventListener('click', applyServerUpdate);
+applyUpdateBtn.addEventListener('click', () => openUpdateDialog());
 
 async function loadUsbAccessLog() {
     if (!usbLogList || !usbLogSummary) return;
@@ -1735,6 +1895,41 @@ async function checkWebState() {
     }
 }
 
+// A block is a real control, so a mistap must not do it: the first tap asks, the second does.
+function twoStepButton(label, confirmLabel, action) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn-secondary';
+    btn.textContent = label;
+    let armed = false;
+    let timer = null;
+    const disarm = () => {
+        armed = false;
+        btn.textContent = label;
+        btn.classList.remove('danger');
+    };
+    btn.addEventListener('click', async () => {
+        if (!armed) {
+            armed = true;
+            btn.textContent = confirmLabel;
+            btn.classList.add('danger');
+            timer = setTimeout(disarm, 4000);
+            return;
+        }
+        clearTimeout(timer);
+        btn.disabled = true;
+        try {
+            await action();
+        } catch (err) {
+            showBanner(err.message);
+        } finally {
+            btn.disabled = false;
+            disarm();
+        }
+    });
+    return btn;
+}
+
 async function loadAdminOverview() {
     loadBlockedDevices();
     try {
@@ -1772,12 +1967,70 @@ async function loadAdminOverview() {
             } else {
                 info.append(' [مستخدم]');
             }
+            if (u.banned || u.blocked) {
+                const chip = document.createElement('span');
+                chip.className = 'account-state ' + (u.banned ? 'banned' : 'blocked');
+                chip.textContent = u.banned ? 'مبند' : 'محظور';
+                info.append(' ', chip);
+            }
             row.append(info);
+
+            if (u.blocked && u.blockedBy) {
+                const meta = document.createElement('span');
+                meta.className = 'account-meta';
+                const when = u.blockedAt ? new Date(u.blockedAt).toLocaleString('ar-EG') : '';
+                meta.textContent = `اتحظر بواسطة ${u.blockedBy}${when ? ' · ' + when : ''}`;
+                row.append(meta);
+            }
 
             const btns = document.createElement('div');
             btns.className = 'tool-actions';
 
-            if (u.id !== currentUser.id) {
+            if (u.id !== currentUser.id && !u.isOwner) {
+                if (!u.blocked) {
+                    btns.append(
+                        twoStepButton('حظر', 'متأكد؟ حظر', async () => {
+                            await api('/api/admin/accounts/block', {
+                                method: 'POST',
+                                body: JSON.stringify({ userId: u.id, mode: 'block' })
+                            });
+                            showBanner(`اتحظر ${u.username} ومش هيعرف يدخل.`);
+                            loadAdminOverview();
+                        }),
+                        twoStepButton('باند', 'متأكد؟ باند', async () => {
+                            await api('/api/admin/accounts/block', {
+                                method: 'POST',
+                                body: JSON.stringify({ userId: u.id, mode: 'ban' })
+                            });
+                            showBanner(`اتبند ${u.username}، والإيميل بتاعه مش هيعمل حساب تاني.`);
+                            loadAdminOverview();
+                        })
+                    );
+                } else {
+                    const back = document.createElement('button');
+                    back.type = 'button';
+                    back.className = 'btn-secondary';
+                    back.textContent = 'فك الحظر';
+                    back.addEventListener('click', async () => {
+                        back.disabled = true;
+                        try {
+                            await api('/api/admin/accounts/unblock', {
+                                method: 'POST',
+                                body: JSON.stringify({ userId: u.id })
+                            });
+                            showBanner(`اتفك الحظر عن ${u.username}. يقدر يدخل تاني.`);
+                            loadAdminOverview();
+                        } catch (err) {
+                            showBanner(err.message);
+                        } finally {
+                            back.disabled = false;
+                        }
+                    });
+                    btns.append(back);
+                }
+            }
+
+            if (u.id !== currentUser.id && !u.isOwner) {
                 const roleBtn = document.createElement('button');
                 roleBtn.type = 'button';
                 roleBtn.className = 'btn-secondary';
@@ -1813,6 +2066,9 @@ async function loadAdminOverview() {
         showBanner(err.message);
     }
 }
+
+const accountsRefreshBtn = document.getElementById('accounts-refresh');
+if (accountsRefreshBtn) accountsRefreshBtn.addEventListener('click', () => loadAdminOverview());
 
 document.getElementById('tool-save-servers').addEventListener('click', async () => {
     const primary = document.getElementById('tool-primary-url').value.trim().replace(/\/+$/, '');

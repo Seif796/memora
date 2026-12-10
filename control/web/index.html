@@ -53,6 +53,12 @@
   .brand{display:flex;align-items:center;gap:9px;padding:4px 8px 18px}
   .brand img{width:30px;height:30px;border-radius:9px;object-fit:cover;background:#0b0f14}
   .brand b{font-size:13.5px;letter-spacing:.2px}
+  .brand-logo-wrap{position:relative;display:inline-flex;flex:0 0 auto}
+  .new-badge{position:absolute;top:-8px;left:-8px;min-width:40px;min-height:40px;padding:0;display:grid;
+    place-items:center;border:0;background:transparent;cursor:pointer;z-index:3}
+  .new-badge>span{display:inline-block;padding:2px 7px;border-radius:999px;background:var(--accent);color:#fff;
+    font-size:10.5px;font-weight:700;border:1px solid #ffffff55;box-shadow:0 4px 12px #00000055}
+  .new-badge:active>span{transform:scale(.96)}
   .nav-group{font-size:10.5px;color:#5f6b7a;padding:12px 10px 6px;letter-spacing:.6px}
   .nav-item{display:flex;align-items:center;gap:10px;padding:8.5px 10px;border-radius:9px;color:var(--dim);
     border:1px solid transparent;background:none;text-align:start;font-size:12.5px;width:100%;transition:background .12s,color .12s}
@@ -208,7 +214,10 @@
 <div class="shell hidden" id="shell">
   <aside>
     <div class="brand">
-      <img src="logo-default.png" alt="" id="brandLogo">
+      <span class="brand-logo-wrap">
+        <img src="logo-default.png" alt="" id="brandLogo">
+        <button type="button" id="newBuildBadge" class="new-badge hidden" title="دوس تشيل العلامة" aria-label="نسخة جديدة"><span id="newBuildBadgeText"></span></button>
+      </span>
       <b>Memora Control</b>
     </div>
 
@@ -574,6 +583,9 @@ async function api(path, options) {
   const opts = Object.assign({ headers: {} }, options || {});
   opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers);
   if (S.token) opts.headers.Authorization = 'Bearer ' + S.token;
+  // The server refuses the owner console to a laptop that was itself refused, so it needs to
+  // know which device is asking.
+  try { opts.headers['x-client-device'] = deviceId(); } catch (err) {}
   const res = await fetch(S.server.replace(/\/+$/, '') + path, opts);
   const text = await res.text();
   let data = {};
@@ -918,6 +930,7 @@ $('checkUpdateBtn').onclick = async () => {
     $('kvLatest').textContent = 'v' + latest;
     say('versionMsg', 'أحدث نسخة: v' + latest + ' — عندك v' + current, 'ok');
   } catch (err) { say('versionMsg', err.message, 'err'); }
+  checkControlUpdate(true);
 };
 $('logoReset').onclick = async () => {
   try { await api('/api/branding/logo', { method: 'DELETE' }); loadLogo(); say('logoMsg', 'رجّعت اللوجو الأصلي.', 'ok'); }
@@ -1344,6 +1357,83 @@ $('gateServerInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); $('gateConnectBtn').click(); }
 });
 
+// A new build marks itself on the logo. The pill carries the version; one tap clears it, and
+// the next version brings it back because what is stored is the version he dismissed.
+const NEW_BADGE_KEY = 'mc_new_badge_seen';
+(async function initNewBuildBadge() {
+  const badge = $('newBuildBadge');
+  const text = $('newBuildBadgeText');
+  if (!badge) return;
+  let version = '';
+  try {
+    version = String(new URLSearchParams(location.search).get('v') || '');
+    if (!version && window.memoraDesktop && window.memoraDesktop.appVersion) {
+      version = String((await window.memoraDesktop.appVersion()) || '');
+    }
+  } catch (err) {}
+  if (!version) return;
+  if (text) text.textContent = version;
+  let seen = '';
+  try { seen = String(localStorage.getItem(NEW_BADGE_KEY) || ''); } catch (err) {}
+  if (seen === version) { badge.classList.add('hidden'); return; }
+  badge.classList.remove('hidden');
+  badge.onclick = () => {
+    try { localStorage.setItem(NEW_BADGE_KEY, version); } catch (err) {}
+    badge.classList.add('hidden');
+  };
+})();
+
+// Memora Control updates itself the same way the phone does: it asks whether a newer control
+// build is published, says so in one line, and installs it here without a browser.
+let ctrlUpdateVersion = '';
+async function checkControlUpdate(force) {
+  if (!window.memoraDesktop || typeof window.memoraDesktop.check !== 'function') return null;
+  let info = null;
+  try { info = await window.memoraDesktop.check(); } catch (err) { return null; }
+  if (info && info.update && info.latestVersion) {
+    ctrlUpdateVersion = String(info.latestVersion);
+    $('ctrlUpdateSub').textContent = `فيه تحديث لميمورا كنترول (v${ctrlUpdateVersion}). أحدّثه دلوقتي ولا مش دلوقتي؟`;
+    $('ctrlUpdateMsg').className = 'msg';
+    $('ctrlUpdateMsg').textContent = info.notes ? String(info.notes) : '';
+    $('ctrlUpdateNow').disabled = false;
+    $('ctrlUpdateNow').textContent = 'تحديث';
+    $('ctrlUpdateModal').classList.remove('hidden');
+  } else if (force) {
+    $('ctrlUpdateSub').textContent = 'إنت على آخر نسخة من ميمورا كنترول.';
+    $('ctrlUpdateMsg').className = 'msg';
+    $('ctrlUpdateMsg').textContent = 'مفيش تحديث جديد دلوقتي.';
+    $('ctrlUpdateNow').classList.add('hidden');
+    $('ctrlUpdateLater').textContent = 'تمام';
+    $('ctrlUpdateModal').classList.remove('hidden');
+  }
+  return info;
+}
+$('ctrlUpdateLater').onclick = () => {
+  $('ctrlUpdateModal').classList.add('hidden');
+  $('ctrlUpdateNow').classList.remove('hidden');
+  $('ctrlUpdateLater').textContent = 'مش دلوقتي';
+};
+$('ctrlUpdateNow').onclick = async () => {
+  const btn = $('ctrlUpdateNow');
+  btn.disabled = true;
+  btn.textContent = 'بينزّل ويستبدل…';
+  $('ctrlUpdateMsg').className = 'msg';
+  $('ctrlUpdateMsg').textContent = 'بينزّل النسخة الجديدة ويستبدل التطبيق، وبعدها هيفتح لوحده.';
+  try {
+    const res = await window.memoraDesktop.install(ctrlUpdateVersion);
+    if (!res || !res.ok) throw new Error((res && res.error) || 'مش قادر يحدّث');
+    $('ctrlUpdateMsg').className = 'msg ok';
+    $('ctrlUpdateMsg').textContent = 'خلص. التطبيق هيفتح على النسخة الجديدة.';
+  } catch (err) {
+    $('ctrlUpdateMsg').className = 'msg err';
+    $('ctrlUpdateMsg').textContent = 'التحديث ماحصلش: ' + (err.message || err);
+    btn.disabled = false;
+    btn.textContent = 'جرّب تاني';
+  }
+};
+// On launch, once the window is up, ask quietly. Nothing shows when there is no update.
+setTimeout(() => { checkControlUpdate(false); }, 1500);
+
 // boot: keep the session so the owner does not retype the password
 $('loginServer').value = S.server;
 if (S.email) $('loginEmail').value = S.email;
@@ -1374,5 +1464,22 @@ if (S.email) $('loginEmail').value = S.email;
   connect(S.server);
 })();
 </script>
+<div id="ctrlUpdateModal" class="hidden" style="position:fixed;inset:0;background:#00000088;display:flex;align-items:center;justify-content:center;z-index:60">
+  <div class="login-card" style="width:430px">
+    <div class="login-head">
+      <img src="logo-default.png" alt="">
+      <div>
+        <h1>تحديث ميمورا كنترول</h1>
+        <p class="sub" id="ctrlUpdateSub">فيه تحديث لميمورا كنترول. أحدّثه دلوقتي ولا مش دلوقتي؟</p>
+      </div>
+    </div>
+    <p class="msg" id="ctrlUpdateMsg"></p>
+    <div class="row" style="gap:8px">
+      <button type="button" class="btn primary" id="ctrlUpdateNow" style="flex:1">تحديث</button>
+      <button type="button" class="btn" id="ctrlUpdateLater" style="flex:1">مش دلوقتي</button>
+    </div>
+  </div>
+</div>
+
 </body>
 </html>

@@ -268,15 +268,21 @@ function rememberServer(hit) {
 // The published fingerprint of an exe. The release carries a .sha256 file next to the
 // exe; version.json on the server carries the same value as a second source.
 async function expectedDesktopSha(version) {
-    try {
-        const text = await getText(`https://github.com/${REPO}/releases/download/v${version}/${desktopAssetName(version)}.sha256`);
-        const found = parseSha(text);
-        if (found) return found;
-    } catch (err) {}
+    // The control exe lives under its own release tag, control-v<version>, next to a .sha256
+    // file. The old code looked under v<version>, which never existed, so every download
+    // failed its fingerprint check.
+    const names = [desktopAssetName(version) + '.sha256', `MemoraControl-${version}.exe.sha256`];
+    for (const name of names) {
+        try {
+            const found = parseSha(await getText(desktopAssetUrl(version, name)));
+            if (found) return found;
+        } catch (err) {}
+    }
     for (const base of serverList()) {
         try {
             const info = await getJson(base + '/api/update/check');
-            if (info && info.desktopSha256) return String(info.desktopSha256).trim().toLowerCase();
+            const found = parseSha(String((info && (info.controlSha256 || info.desktopSha256)) || ''));
+            if (found) return found;
         } catch (err) {}
     }
     return '';
@@ -462,7 +468,8 @@ function createWindow() {
         }
     });
     Menu.setApplicationMenu(null);
-    mainWindow.loadFile(path.join(__dirname, 'web', 'index.html'));
+    // The page needs its own version for the new-build badge on the logo.
+    mainWindow.loadFile(path.join(__dirname, 'web', 'index.html'), { query: { v: APP_VERSION } });
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
         if (/^https?:/i.test(url)) shell.openExternal(url);
         return { action: 'deny' };
@@ -524,15 +531,31 @@ ipcMain.handle('memora:probe', async (event, url) => {
     }
 });
 
+// An installer replaces the whole app and rebuilds its shortcuts, so it is started after this
+// process is gone. A portable exe is swapped in place by the script above.
+function runInstaller(downloaded) {
+    const script = path.join(os.tmpdir(), `memora-control-setup-${Date.now()}.cmd`);
+    const lines = [
+        '@echo off',
+        'timeout /t 3 /nobreak >nul',
+        `start "" "${downloaded}" /S`,
+        'del "%~f0"'
+    ];
+    fs.writeFileSync(script, lines.join('\r\n'), 'utf8');
+    spawn('cmd.exe', ['/c', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+}
+
 async function installUpdate(version) {
     if (process.platform !== 'win32') return { ok: false, error: 'Windows only' };
     try {
         const file = path.join(os.tmpdir(), desktopAssetName(version));
         let downloaded = false;
+        let usedName = '';
         for (const name of desktopAssetNames(version)) {
             try {
                 await downloadTo(desktopAssetUrl(version, name), file);
                 downloaded = true;
+                usedName = name;
                 break;
             } catch (err) {}
         }
@@ -549,6 +572,11 @@ async function installUpdate(version) {
                     ? 'مفيش بصمة منشورة للملف ده، مش هثبّته.'
                     : 'الملف اللي نزل مش مطابق للبصمة، اترفض.'
             };
+        }
+        if (/^MemoraControl-Setup-/i.test(usedName)) {
+            runInstaller(file);
+            setTimeout(() => app.quit(), 600);
+            return { ok: true };
         }
         swapAndRestart(file);
         setTimeout(() => app.quit(), 400);

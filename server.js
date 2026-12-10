@@ -208,7 +208,13 @@ function publicUser(user) {
         username: user.username,
         email: user.email,
         phone: user.phone || '',
-        role: isOwnerEmail(user.email) ? 'admin' : 'user'
+        role: isOwnerEmail(user.email) ? 'admin' : 'user',
+        // The owner console needs to show which accounts are blocked, who did it and when.
+        isOwner: isOwnerEmail(user.email),
+        blocked: Boolean(user.blocked),
+        banned: Boolean(user.banned),
+        blockedAt: user.blockedAt || null,
+        blockedBy: user.blockedBy || ''
     };
 }
 
@@ -373,6 +379,20 @@ function sessionFromRequest(req, data) {
     const created = Date.parse(session.createdAt || '');
     if (!Number.isFinite(created) || Date.now() - created > SESSION_MAX_AGE_MS) return null;
     return session;
+}
+
+// The owner console is for the owner's own devices. A laptop that was refused must not run
+// it, even if a session token for the owner is lying around on it: the console reads the
+// device the session belongs to, and the device the caller says it is.
+function blockedDeviceCaller(req, data) {
+    const blocked = Array.isArray(data.blockedDevices) ? data.blockedDevices : [];
+    if (!blocked.length) return '';
+    const session = sessionFromRequest(req, data);
+    const fromSession = session && session.deviceId ? String(session.deviceId) : '';
+    if (fromSession && blocked.includes(fromSession)) return fromSession;
+    const claimed = String(req.headers['x-client-device'] || '').trim();
+    if (claimed && blocked.includes(claimed)) return claimed;
+    return '';
 }
 
 // The device token it was handed at sign-in, or a live session for the account that owns
@@ -1378,6 +1398,9 @@ function mergeDb(local, remote) {
             }
 
             const data = db.readDb();
+            if (Array.isArray(data.bannedEmails) && data.bannedEmails.includes(email)) {
+                return sendJson(res, 403, { error: 'الإيميل ده متبند ومش هيعرف يعمل حساب تاني.' });
+            }
             if (data.users.some((u) => u.email === email)) {
                 return sendJson(res, 409, { error: 'This email is already registered' });
             }
@@ -1493,6 +1516,17 @@ function mergeDb(local, remote) {
             }
             failedLoginTracker.delete(clientIp);
 
+            // A blocked account is refused here, after the password proved it is really him, so
+            // the answer does not tell a stranger which accounts exist.
+            if (user.blocked) {
+                logEvent(user.banned ? 'login-banned' : 'login-blocked', user.id, identifier);
+                return sendJson(res, 403, {
+                    error: user.banned
+                        ? 'الحساب ده متبند. كلّم مالك السيرفر لو ده غلط.'
+                        : 'الحساب ده محظور. كلّم مالك السيرفر لو ده غلط.'
+                });
+            }
+
             // The code used to go out on WhatsApp. With WhatsApp gone it goes to the Telegram
             // chat linked to the account, and when no bot is set up the password alone is
             // enough: a code that cannot be delivered would lock him out of his own app.
@@ -1596,6 +1630,11 @@ function mergeDb(local, remote) {
         if (!isOwnerUser(user)) {
             reportSecurityEvent(req, 'Unauthorized Admin Probe', `Blocked access to ${pathname} by ${user ? user.email : 'anonymous'}`);
             return sendJson(res, 403, { error: 'Admin access required' });
+        }
+        const refusedDevice = blockedDeviceCaller(req, db.readDb());
+        if (refusedDevice) {
+            logEvent('admin-from-blocked-device', user.id, `${refusedDevice} ${pathname}`);
+            return sendJson(res, 403, { error: 'الجهاز ده مرفوض، فمش هيقدر يفتح لوحة التحكم.' });
         }
 
         // ---- Blocked addresses, driven from the laptop control panel -----------
@@ -1849,6 +1888,70 @@ function mergeDb(local, remote) {
                 saveAndSync(data);
                 logEvent('device-unblock', null, deviceId);
                 return sendJson(res, 200, { ok: true });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
+        }
+
+        // Every account on this server, and the owner's hand over it: block, ban, and the way
+        // back. An admin account is listed and can be blocked like any other; only the owner's
+        // own account is refused, because blocking it would lock him out of his own server.
+        if (req.method === 'GET' && pathname === '/api/admin/accounts') {
+            const data = db.readDb();
+            const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+            const accounts = (data.users || []).map((u) => {
+                const info = publicUser(u);
+                info.sessions = sessions.filter((s) => String(s.userId) === String(u.id)).length;
+                return info;
+            });
+            return sendJson(res, 200, { accounts });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/accounts/block') {
+            try {
+                const body = await readBody(req);
+                const targetId = String(body.userId || '').trim();
+                const mode = String(body.mode || 'block') === 'ban' ? 'ban' : 'block';
+                if (!targetId) return sendJson(res, 400, { error: 'اختار الحساب الأول.' });
+                const data = db.readDb();
+                const target = (data.users || []).find((u) => String(u.id) === targetId);
+                if (!target) return sendJson(res, 404, { error: 'الحساب ده مش موجود.' });
+                if (isOwnerEmail(target.email)) return sendJson(res, 400, { error: 'حساب المالك مش بيتحظر من هنا.' });
+                if (String(target.id) === String(user.id)) return sendJson(res, 400, { error: 'مش هتحظر نفسك.' });
+                target.blocked = true;
+                target.banned = mode === 'ban';
+                target.blockedAt = new Date().toISOString();
+                target.blockedBy = user.email;
+                if (mode === 'ban') {
+                    if (!Array.isArray(data.bannedEmails)) data.bannedEmails = [];
+                    if (!data.bannedEmails.includes(target.email)) data.bannedEmails.push(target.email);
+                }
+                // Blocking ends the sessions it already had, or it would keep working.
+                data.sessions = (data.sessions || []).filter((s) => String(s.userId) !== String(target.id));
+                saveAndSync(data);
+                logEvent(mode === 'ban' ? 'account-ban' : 'account-block', user.id, `${user.email} -> ${target.email}`);
+                return sendJson(res, 200, { ok: true, account: publicUser(target) });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/accounts/unblock') {
+            try {
+                const body = await readBody(req);
+                const targetId = String(body.userId || '').trim();
+                if (!targetId) return sendJson(res, 400, { error: 'اختار الحساب الأول.' });
+                const data = db.readDb();
+                const target = (data.users || []).find((u) => String(u.id) === targetId);
+                if (!target) return sendJson(res, 404, { error: 'الحساب ده مش موجود.' });
+                target.blocked = false;
+                target.banned = false;
+                target.blockedAt = null;
+                target.blockedBy = '';
+                if (Array.isArray(data.bannedEmails)) data.bannedEmails = data.bannedEmails.filter((e) => e !== target.email);
+                saveAndSync(data);
+                logEvent('account-unblock', user.id, `${user.email} -> ${target.email}`);
+                return sendJson(res, 200, { ok: true, account: publicUser(target) });
             } catch (err) {
                 return sendJson(res, 400, { error: err.message });
             }

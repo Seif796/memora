@@ -33,7 +33,10 @@
 
         <header class="header">
             <div class="brand">
-                <img id="brand-logo" class="brand-logo" src="logo.png" alt="Memora logo" width="64" height="64" onerror="this.classList.add('hidden')">
+                <span class="brand-logo-wrap">
+                    <img id="brand-logo" class="brand-logo" src="logo.png" alt="Memora logo" width="64" height="64" onerror="this.classList.add('hidden')">
+                    <button type="button" id="new-build-badge" class="new-build-badge hidden" aria-label="نسخة جديدة" title="دوس تشيل العلامة"><span id="new-build-badge-text"></span></button>
+                </span>
                 <div class="brand-text">
                     <div class="brand-tags">
                         <span class="badge">Memora</span>
@@ -364,7 +367,14 @@
                     <button type="button" id="tool-restart-srv" class="btn-secondary">أعد تشغيل السيرفر</button>
                 </div>
 
-                <div class="admin-users" id="admin-users"></div>
+                <div class="usb-log-box">
+                    <div class="admin-header">
+                        <h3 dir="auto">الحسابات على السيرفر</h3>
+                        <button type="button" id="accounts-refresh" class="btn-secondary">حدّث</button>
+                    </div>
+                    <p class="accounts-hint" dir="auto">الحظر بيقطع دخول الحساب فوراً. الباند كمان بيمنع نفس الإيميل يعمل حساب تاني. ينفع على أي حساب هنا، حتى الأدمن، ما عدا حسابك إنت.</p>
+                    <div class="admin-users" id="admin-users"></div>
+                </div>
             </section>
 
             <section id="task-list" class="task-grid"></section>
