@@ -8,6 +8,7 @@ window.memoraDesktop = {
     install: (version) => ipcRenderer.invoke('memora:install', version),
     setServer: (url) => ipcRenderer.invoke('memora:server', url),
     appVersion: () => ipcRenderer.invoke('memora:version'),
+    deviceInfo: () => ipcRenderer.invoke('memora:device-info'),
     discover: (saved) => ipcRenderer.invoke('memora:discover', saved),
     probe: (url) => ipcRenderer.invoke('memora:probe', url)
 };

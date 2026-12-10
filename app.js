@@ -3493,7 +3493,9 @@ function showDeviceModal(device) {
     el.user.value = '';
     el.pass.value = '';
     el.itsme.classList.remove('hidden');
-    deviceStatus(`«${device.name || 'لابتوب'}» عايز يدخل على Memora Control.`, false);
+    const bits = [device.name || 'لابتوب', device.host || '', device.user || '', device.ip || ''].filter(Boolean);
+    const when = device.createdAt ? new Date(device.createdAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '';
+    deviceWho = `فيه حد عايز يدخل على Memora Control\n${bits.join(' · ')}${when ? ' · ' + when : ''}`;
     renderDeviceState('pending');
     el.modal.classList.remove('hidden');
 }
@@ -3519,12 +3521,43 @@ async function pollPendingDevices() {
 async function approveDevice() {
     const el = deviceModalEls();
     if (!el.modal || deviceBusy) return;
-    const username = (el.user.value || '').trim();
-    const password = el.pass.value || '';
     if (!deviceShowing) {
         deviceStatus('الطلب ده مش موجود خلاص. استنى لما اللابتوب يطلب الدخول تاني.', true);
         return;
     }
+    // One tap: the phone is already signed in as the owner, so the laptop goes in without a
+    // password being typed anywhere.
+    if (deviceState === 'pending') {
+        deviceBusy = true;
+        deviceLock(true);
+        deviceStatus('بندخّل اللابتوب…', false);
+        try {
+            const answer = await deviceDeadline(api('/api/admin/devices/approve', {
+                method: 'POST',
+                body: JSON.stringify({ deviceId: deviceShowing })
+            }), 15000);
+            if (answer && answer.ok === false) throw new Error(answer.error || '');
+            deviceShowing = null;
+            deviceState = 'pending';
+            deviceStatus('تم الدخول. اللابتوب دخل ميمورا.', false);
+            setTimeout(hideDeviceModal, 1400);
+            return;
+        } catch (err) {
+            const raw = String((err && err.message) || '');
+            if (/باسورد|اسم المستخدم|credentials/i.test(raw)) {
+                renderDeviceState('form');
+                deviceStatus('اكتب اسم المستخدم والباسورد مرة واحدة عشان اللابتوب يدخل.', false);
+                return;
+            }
+            deviceStatus(deviceErrorText(err), true);
+            return;
+        } finally {
+            deviceBusy = false;
+            deviceLock(false);
+        }
+    }
+    const username = (el.user.value || '').trim();
+    const password = el.pass.value || '';
     if (!username || !password) {
         deviceStatus('اكتب اسم المستخدم والباسورد الأول.', true);
         return;
@@ -3556,6 +3589,7 @@ async function approveDevice() {
 // to lift it whenever he wants.
 let deviceState = 'pending';   // pending | form | confirm | refused
 let deviceName = '';
+let deviceWho = '';
 let deviceUndoId = '';
 let deviceUndoTimer = null;
 let deviceUndoWindow = 20000;
@@ -3569,9 +3603,12 @@ function renderDeviceState(state) {
     el.itsme.classList.remove('danger');
     if (state === 'pending') {
         el.cred.classList.add('hidden');
-        el.itsme.textContent = 'أنا هو';
+        el.itsme.textContent = 'ادخل';
         el.deny.textContent = 'مش أنا';
-        if (deviceShowing) deviceStatus(`«${deviceName || 'لابتوب'}» عايز يدخل على Memora Control. لو ده إنت، دوس «أنا هو» واكتب بياناتك. لو مش إنت، دوس «مش أنا».`, false);
+        if (deviceShowing) {
+            const ask = 'لو ده إنت، دوس «ادخل» واللابتوب هيدخل على طول. لو مش إنت، دوس «مش أنا».';
+            deviceStatus(deviceWho ? deviceWho + '\n' + ask : ask, false);
+        }
         return;
     }
     if (state === 'form') {
@@ -3723,7 +3760,9 @@ async function loadBlockedDevices() {
     if (!el.modal) return;
     el.itsme.addEventListener('click', () => {
         if (deviceBusy) return;
-        if (deviceState === 'pending') { renderDeviceState('form'); if (el.user) el.user.focus(); return; }
+        // One tap on the phone is the whole approval. The form is only reached if the server
+        // ever answers that it needs credentials.
+        if (deviceState === 'pending') { approveDevice(); return; }
         if (deviceState === 'form') { approveDevice(); return; }
         if (deviceState === 'confirm') { renderDeviceState(deviceShowing ? 'pending' : 'refused'); return; }
         if (deviceState === 'refused') { undoDeny(); return; }

@@ -1329,6 +1329,12 @@ function mergeDb(local, remote) {
             const body = await readBody(req);
             const deviceId = String(body.deviceId || '').trim().slice(0, 80);
             const deviceName = String(body.deviceName || 'Laptop').trim().slice(0, 80);
+            // Who is asking: the laptop sends its own name, the Windows user on it and the
+            // address it reached the server from, so the phone can say which machine it is.
+            const deviceHost = String(body.host || '').trim().slice(0, 80);
+            const deviceUser = String(body.deviceUser || '').trim().slice(0, 80);
+            const deviceIp = String(body.ip || '').trim().slice(0, 60)
+                || String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
             if (!deviceId) return sendJson(res, 400, { error: 'deviceId مطلوب' });
 
             const data = db.readDb();
@@ -1341,12 +1347,31 @@ function mergeDb(local, remote) {
             let device = data.devices.find((d) => d.deviceId === deviceId);
             if (device && device.status === 'approved') return sendJson(res, 200, { status: 'approved' });
             if (!device) {
-                device = { deviceId, name: deviceName, status: 'pending', createdAt: new Date().toISOString() };
+                device = {
+                    deviceId,
+                    name: deviceName,
+                    host: deviceHost,
+                    user: deviceUser,
+                    ip: deviceIp,
+                    status: 'pending',
+                    createdAt: new Date().toISOString()
+                };
                 data.devices.push(device);
                 saveAndSync(data);
+            } else {
+                device.name = deviceName || device.name;
+                if (deviceHost) device.host = deviceHost;
+                if (deviceUser) device.user = deviceUser;
+                if (deviceIp) device.ip = deviceIp;
+                saveAndSync(data);
             }
+            // The push he asked for: the phone hears about the laptop right away, in his own
+            // words, and the card in the app is where the one tap happens.
             try {
-                await sendDeviceApprovalRequest(`dev-${deviceId}`, deviceName, '', null, {});
+                const who = [deviceName, deviceHost, deviceUser, deviceIp].filter(Boolean).join(' · ');
+                await sendTelegramMessage(
+                    'فيه حد عايز يدخل على Memora Control\n' + who + '\nافتح ميمورا على الموبايل ودوس «ادخل».'
+                );
             } catch (err) {
                 console.log('[Device] Telegram notice failed:', err.message);
             }
@@ -1809,7 +1834,14 @@ function mergeDb(local, remote) {
             const blocked = Array.isArray(data.blockedDevices) ? data.blockedDevices : [];
             return sendJson(res, 200, {
                 ownerSet: Boolean(data.ownerCredential && data.ownerCredential.passwordHash),
-                pending: devices.filter((d) => d.status !== 'approved').map((d) => ({ deviceId: d.deviceId, name: d.name, createdAt: d.createdAt })),
+                pending: devices.filter((d) => d.status !== 'approved').map((d) => ({
+                    deviceId: d.deviceId,
+                    name: d.name,
+                    host: d.host || '',
+                    user: d.user || '',
+                    ip: d.ip || '',
+                    createdAt: d.createdAt
+                })),
                 approved: devices.filter((d) => d.status === 'approved').map((d) => ({ deviceId: d.deviceId, name: d.name, email: d.email || '', approvedAt: d.approvedAt })),
                 blocked
             });
@@ -1822,12 +1854,28 @@ function mergeDb(local, remote) {
                 const username = String(body.username || '').trim().toLowerCase();
                 const password = String(body.password || '');
                 if (!deviceId) return sendJson(res, 400, { error: 'deviceId مطلوب' });
-                if (!username || !password) return sendJson(res, 400, { error: 'اكتب اسم المستخدم والباسورد.' });
 
                 const data = db.readDb();
                 if (!Array.isArray(data.devices)) data.devices = [];
                 const device = data.devices.find((d) => d.deviceId === deviceId);
                 if (!device) return sendJson(res, 404, { error: 'الجهاز مش موجود.' });
+
+                // One tap on his own phone is enough: the caller is already signed in as the
+                // owner on the phone, so nothing is typed on the laptop or on the phone.
+                if (!username && !password && isOwnerUser(user)) {
+                    const token = crypto.randomBytes(24).toString('hex');
+                    device.status = 'approved';
+                    device.email = user.email || '';
+                    device.approvedAt = new Date().toISOString();
+                    device.token = token;
+                    device.tokenClaimed = false;
+                    data.sessions.push({ token, userId: user.id, deviceId, createdAt: new Date().toISOString() });
+                    saveAndSync(data);
+                    logEvent('device-approve', user.id, deviceId);
+                    return sendJson(res, 200, { ok: true });
+                }
+
+                if (!username || !password) return sendJson(res, 400, { error: 'اكتب اسم المستخدم والباسورد.' });
 
                 // First approval sets the owner credential; every later one must match it.
                 if (data.ownerCredential && data.ownerCredential.passwordHash) {

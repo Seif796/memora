@@ -495,6 +495,22 @@ function createWindow() {
 
 ipcMain.handle('memora:version', () => APP_VERSION);
 
+// What the phone needs to say which machine is asking: the PC's name, the Windows user on it
+// and the address the phone will see. Nothing secret, only what identifies the laptop.
+ipcMain.handle('memora:device-info', () => {
+    let ip = '';
+    const nets = os.networkInterfaces();
+    for (const name of Object.keys(nets)) {
+        for (const net of nets[name] || []) {
+            const v4 = net.family === 'IPv4' || net.family === 4;
+            if (!ip && v4 && !net.internal) ip = net.address;
+        }
+    }
+    let user = '';
+    try { user = os.userInfo().username || ''; } catch (err) {}
+    return { host: os.hostname(), user, ip, platform: process.platform, version: APP_VERSION };
+});
+
 ipcMain.handle('memora:check', async () => {
     try {
         return (await checkForUpdate()) || { latestVersion: '', update: false };
