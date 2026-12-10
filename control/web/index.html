@@ -1214,7 +1214,9 @@ function scheduleRetry() {
 }
 
 // Re-check the address the gate is pointed at and say plainly why it is not answering.
-async function failGate() {
+// The server can answer and still refuse the request. That is not "unreachable", and saying
+// so would send him chasing the network while the real answer is an old server.
+async function failGate(reason) {
   connFailed = true;
   const result = await findServer(S.server).catch(() => null);
   const attempts = (result && result.attempts) || [];
@@ -1223,7 +1225,12 @@ async function failGate() {
   $('gateNotice').textContent = '';
   setGateState(verdict.pill, 'bad');
   $('gateMsg').className = 'msg err';
-  $('gateMsg').textContent = verdict.text;
+  if (reason && reason.status) {
+    $('gateMsg').textContent = 'السيرفر موجود ووصلناه، بس مردّش على طلب الدخول (HTTP ' + reason.status
+      + '). يعني السيرفر نفسه قديم أو مش مظبوط، ومحتاج تحديث من الموبايل.';
+  } else {
+    $('gateMsg').textContent = verdict.text;
+  }
   $('gateServer').textContent = S.server ? ('العنوان الحالي: ' + S.server) : '';
   renderAttempts(attempts);
   scheduleRetry();
@@ -1244,7 +1251,7 @@ async function pollApproval() {
     const res = await fetch(S.server.replace(/\/+$/, '') + '/api/device/await?deviceId=' + encodeURIComponent(deviceId()));
     const data = await res.json().catch(() => ({}));
     if (res.status === 403) { showLocked(data.error || ''); return; }
-    if (!res.ok) { if (!connFailed) await failGate(); return; }
+    if (!res.ok) { if (!connFailed) await failGate({ status: res.status, body: data }); return; }
     if (data.status === 'approved' && data.token) {
       if (waitTimer) { clearInterval(waitTimer); waitTimer = null; }
       S.token = data.token;
@@ -1302,7 +1309,7 @@ async function registerDevice() {
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 403) { showLocked(data.error || ''); return; }
-    if (!res.ok) { await failGate(); return; }
+    if (!res.ok) { await failGate({ status: res.status, body: data }); return; }
     connFailed = false;
     if (data.status === 'approved') { pollApproval(); }
   } catch (err) {
