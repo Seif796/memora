@@ -69,4 +69,16 @@ jobs:
           cp $A ../../Memora-$B.apk
       - name: release
         env: {GH_TOKEN: "${{ github.token }}"}
-        run: gh release create "v$B" Memora-*.apk --title "Memora APK $B" --notes "Tap the apk to install over the old app."
+        run: |
+          # The app reads releases by version, not by run number: it only trusts a tag
+          # shaped vX.Y.Z and an asset shaped Memora-X.Y.Z.apk, and it pulls the new
+          # interface files from that tag. Publishing as "v$B" made every build invisible
+          # to the app, so pressing update said "you are on the latest version".
+          VN=$(node -p "require('./version.json').version")
+          test -n "$VN"
+          cp "Memora-$B.apk" "Memora-$VN.apk"
+          if gh release view "v$VN" >/dev/null 2>&1; then
+            gh release upload "v$VN" "Memora-$VN.apk" --clobber
+          else
+            gh release create "v$VN" "Memora-$VN.apk" --title "Memora $VN" --notes "Tap the apk to install over the old app."
+          fi
