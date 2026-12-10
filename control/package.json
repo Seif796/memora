@@ -1,7 +1,7 @@
 {
   "name": "memora-control",
   "productName": "Memora Control",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Memora Control - the laptop control panel",
   "main": "main.js",
   "author": "Seif Hamza",

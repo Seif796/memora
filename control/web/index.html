@@ -498,10 +498,12 @@
       <div class="card">
         <div class="card-head">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4.5V10h5.5"/></svg>
-          <h3>إعادة تشغيل</h3>
+          <h3>تحديث السيرفر</h3>
         </div>
         <p class="hint">بيقفل السيرفر ويرجع يشتغل لوحده.</p>
-        <button class="btn" id="restartBtn2">إعادة تشغيل السيرفر</button>
+        <button class="btn primary" id="serverUpdate" style="width:100%">حدّث السيرفر لآخر إصدار</button>
+        <p class="msg" id="serverUpdateMsg"></p>
+        <button class="btn" id="restartBtn2" style="width:100%;margin-top:8px">إعادة تشغيل السيرفر</button>
         <p class="msg" id="restartMsg"></p>
       </div>
       <div class="card">
@@ -850,6 +852,38 @@ $('addUserBtn').onclick = async () => {
     loadUsers();
   } catch (err) { say('addUserMsg', err.message, 'err'); }
 };
+// The laptop is already in, so it can bring the server up to date itself. The server
+// restarts on the new files; the app waits until the new version answers.
+async function updateServer() {
+  const line = $('serverUpdateMsg');
+  const put = (text, cls) => { if (line) { line.className = 'msg ' + (cls || ''); line.textContent = text; } };
+  const health = await serverHealth();
+  const before = health ? String(health.version || '') : '';
+  put('بنطلب من السيرفر يحدّث نفسه…', '');
+  try {
+    const res = await fetch(S.server.replace(/\/+$/, '') + '/api/update/apply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + S.token },
+      body: '{}'
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    put('السيرفر بينزّل النسخة الجديدة وبيعيد التشغيل…', '');
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const now = await serverHealth();
+      if (now && String(now.version || '') !== before) {
+        put('خلص. السيرفر بقى v' + now.version + '.', 'ok');
+        loadAll();
+        return;
+      }
+    }
+    put('السيرفر لسه على v' + before + '. افتح تيرمكس وشوف السيرفر شغال ولا لأ.', 'err');
+  } catch (err) {
+    put('التحديث ماحصلش: ' + ((err && err.message) || err), 'err');
+  }
+}
+if ($('serverUpdate')) $('serverUpdate').onclick = updateServer;
+
 $('saveSettings').onclick = async () => {
   try {
     await api('/api/admin/settings', { method: 'POST', body: JSON.stringify({ ALLOW_SIGNUP: $('allowSignup').checked, REQUIRE_OTP: $('requireOtp').checked }) });
@@ -1186,6 +1220,7 @@ async function connect(saved) {
     $('gateMsg').className = 'msg';
     $('gateMsg').textContent = '';
     $('gateNotice').textContent = 'بعتنا للموبايل طلب دخول. افتح ميمورا على الموبايل، هتلاقي «فيه حد عايز يدخل»، دوس «ادخل» وهو داخل على طول.';
+    gateCheckUpdate(false);
     await registerDevice();
     return;
   }
@@ -1199,6 +1234,7 @@ async function connect(saved) {
   $('gateMsg').textContent = verdict.text;
   $('gateServer').textContent = S.server ? ('العنوان الحالي: ' + S.server) : '';
   renderAttempts(attempts);
+  gateCheckUpdate(false);
   scheduleRetry();
 }
 
@@ -1225,9 +1261,12 @@ async function failGate(reason) {
   $('gateNotice').textContent = '';
   setGateState(verdict.pill, 'bad');
   $('gateMsg').className = 'msg err';
-  if (reason && reason.status) {
-    $('gateMsg').textContent = 'السيرفر موجود ووصلناه، بس مردّش على طلب الدخول (HTTP ' + reason.status
-      + '). يعني السيرفر نفسه قديم أو مش مظبوط، ومحتاج تحديث من الموبايل.';
+  if ((reason && reason.status) || LAST_HEALTH) {
+    setGateState('السيرفر قديم', 'bad');
+    $('gateMsg').textContent = 'السيرفر موجود ووصلناه'
+      + (LAST_HEALTH ? ' (v' + LAST_HEALTH.version + ')' : '')
+      + (reason && reason.status ? '، بس مردّش على طلب الدخول (HTTP ' + reason.status + ')' : '، بس مردّش على طلب الدخول')
+      + '. يعني السيرفر نفسه قديم أو مش مظبوط، ومحتاج تحديث من الموبايل.';
   } else {
     $('gateMsg').textContent = verdict.text;
   }
@@ -1362,6 +1401,34 @@ $('gateRetry').onclick = () => {
 // and it says both answers out loud instead of staying quiet.
 let gateUpdateBusy = false;
 let gateUpdateOffered = '';
+function versionNewer(candidate, current) {
+  const a = String(candidate || '0').split('.');
+  const b = String(current || '0').split('.');
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const left = parseInt(a[i] || '0', 10) || 0;
+    const right = parseInt(b[i] || '0', 10) || 0;
+    if (left > right) return true;
+    if (left < right) return false;
+  }
+  return false;
+}
+
+// What version the phone's server is actually running, straight from its own health answer.
+let LAST_HEALTH = null;
+async function serverHealth() {
+  if (!S.server) return LAST_HEALTH;
+  try {
+    const res = await fetch(S.server.replace(/\/+$/, '') + '/api/health', { cache: 'no-store' });
+    if (!res.ok) return LAST_HEALTH;
+    const data = await res.json();
+    if (data && data.ok) LAST_HEALTH = data;
+    return data && data.ok ? data : LAST_HEALTH;
+  } catch (err) {
+    // A momentary miss must not erase what the server already told us.
+    return LAST_HEALTH;
+  }
+}
+
 async function gateCheckUpdate(tap) {
   const msg = $('gateUpdateMsg');
   const say2 = (text, cls) => { if (msg) { msg.className = 'msg ' + (cls || ''); msg.textContent = text; } };
@@ -1375,7 +1442,21 @@ async function gateCheckUpdate(tap) {
   try {
     const info = await window.memoraDesktop.check();
     if (!info || !info.latestVersion) { say2('مش قادر أسأل جيت هاب دلوقتي. جرّب تاني بعد شوية.', 'err'); return; }
-    if (!info.update) { gateUpdateOffered = ''; say2('انت على آخر إصدار (' + info.latestVersion + ').', 'ok'); return; }
+    const health = await serverHealth();
+    const latestApp = String(info.appVersion || '');
+    const serverBehind = Boolean(health && latestApp && versionNewer(latestApp, health.version));
+    if (!info.update) {
+      gateUpdateOffered = '';
+      if (serverBehind) {
+        say2('ميمورا كنترول على آخر إصدار (' + info.latestVersion + ')، بس السيرفر على v' + health.version
+          + ' وآخر إصدار v' + latestApp + '. السيرفر نفسه محتاج تحديث، وده اللي بيمنع الدخول. حدّثه من الموبايل أو بأمر تيرمكس.', 'err');
+        return;
+      }
+      say2(health
+        ? ('انت على آخر إصدار (' + info.latestVersion + ') والسيرفر v' + health.version + '. كله محدّث.')
+        : ('انت على آخر إصدار (' + info.latestVersion + ').'), 'ok');
+      return;
+    }
     gateUpdateOffered = String(info.latestVersion);
     if (!tap) { say2('فيه إصدار أحدث: v' + gateUpdateOffered + '. دوس «تحديث» ينزّله.', ''); return; }
     say2('بننزّل v' + gateUpdateOffered + ' وبنثبّته…', '');
@@ -1556,8 +1637,8 @@ $('ctrlUpdateNow').onclick = async () => {
 setTimeout(() => { checkControlUpdate(false); }, 1500);
 });
 
-// boot: keep the session, and check for a new build before anything else is asked of him
-setTimeout(() => { gateCheckUpdate(false); }, 900);
+// boot: keep the session. The update check runs as soon as the server is known, because it
+// compares the server's own version too.
 (async () => {
   if (S.token) {
     try {

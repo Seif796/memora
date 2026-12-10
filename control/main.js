@@ -344,10 +344,13 @@ async function checkForUpdate() {
     }
     const latest = String((info && info.controlVersion) || '');
     if (!latest) return null;
+    // The phone app's own latest version travels with it: a current control app talking to a
+    // server that is ten versions behind must never be told "you are up to date".
+    const appLatest = String((info && info.version) || '');
     const notes = String((info && info.controlNotes) || '');
-    if (!newer(latest, APP_VERSION)) return { latestVersion: latest, update: false, server: 'github', notes };
-    if (!(await assetExists(latest))) return { latestVersion: latest, update: false, server: 'github', notes, noBuild: true };
-    return { latestVersion: latest, update: true, server: 'github', notes };
+    if (!newer(latest, APP_VERSION)) return { latestVersion: latest, appVersion: appLatest, update: false, server: 'github', notes };
+    if (!(await assetExists(latest))) return { latestVersion: latest, appVersion: appLatest, update: false, server: 'github', notes, noBuild: true };
+    return { latestVersion: latest, appVersion: appLatest, update: true, server: 'github', notes };
 }
 
 async function downloadTo(url, destination) {
