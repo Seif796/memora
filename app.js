@@ -3493,9 +3493,10 @@ function showDeviceModal(device) {
     el.user.value = '';
     el.pass.value = '';
     el.itsme.classList.remove('hidden');
-    const bits = [device.name || 'لابتوب', device.host || '', device.user || '', device.ip || ''].filter(Boolean);
+    const tech = [device.host || '', device.user || '', device.ip || ''].filter(Boolean).join(' · ');
     const when = device.createdAt ? new Date(device.createdAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '';
-    deviceWho = `فيه حد عايز يدخل على Memora Control\n${bits.join(' · ')}${when ? ' · ' + when : ''}`;
+    deviceWho = `فيه حد عايز يدخل على Memora Control\n${device.name || 'لابتوب'}`
+        + (tech ? `\n${tech}${when ? ' · ' + when : ''}` : (when ? `\n${when}` : ''));
     renderDeviceState('pending');
     el.modal.classList.remove('hidden');
 }
