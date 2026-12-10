@@ -1539,7 +1539,8 @@ function mergeDb(local, remote) {
             }
 
             const data = db.readDb();
-            if (Array.isArray(data.bannedEmails) && data.bannedEmails.includes(email)) {
+            const bannedList = Array.isArray(data.bannedEmails) ? data.bannedEmails.map((e) => String(e || '').trim().toLowerCase()) : [];
+            if (bannedList.includes(String(email || '').trim().toLowerCase())) {
                 return sendJson(res, 403, { error: 'الإيميل ده متبند ومش هيعرف يعمل حساب تاني.' });
             }
             if (data.users.some((u) => u.email === email)) {

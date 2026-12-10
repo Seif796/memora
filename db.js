@@ -27,6 +27,9 @@ function readDb() {
             // Pairing codes for the laptop's way in when the phone shows nothing.
             pairCodes: Array.isArray(parsed.pairCodes) ? parsed.pairCodes : [],
             pairTries: Array.isArray(parsed.pairTries) ? parsed.pairTries : [],
+            // Emails that were banned outright: a ban has to outlive the restart, or the same
+            // person signs up again with the same address.
+            bannedEmails: Array.isArray(parsed.bannedEmails) ? parsed.bannedEmails : [],
             ownerCredential: parsed.ownerCredential || null
         };
     } catch {
@@ -44,6 +47,7 @@ function writeDb(data) {
         blockedDevices: Array.isArray(data.blockedDevices) ? data.blockedDevices : [],
         pairCodes: Array.isArray(data.pairCodes) ? data.pairCodes : [],
         pairTries: Array.isArray(data.pairTries) ? data.pairTries : [],
+        bannedEmails: Array.isArray(data.bannedEmails) ? data.bannedEmails : [],
         ownerCredential: data.ownerCredential || null
     };
 
