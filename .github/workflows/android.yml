@@ -76,9 +76,13 @@ jobs:
           # to the app, so pressing update said "you are on the latest version".
           VN=$(node -p "require('./version.json').version")
           test -n "$VN"
+          # The release body is what the update card shows him, so it is the Arabic note
+          # from version.json, not a line of English.
+          NOTES=$(node -p "require('./version.json').notes || 'Tap the apk to install over the old app.'")
           cp "Memora-$B.apk" "Memora-$VN.apk"
           if gh release view "v$VN" >/dev/null 2>&1; then
             gh release upload "v$VN" "Memora-$VN.apk" --clobber
+            gh release edit "v$VN" --notes "$NOTES"
           else
-            gh release create "v$VN" "Memora-$VN.apk" --title "Memora $VN" --notes "Tap the apk to install over the old app."
+            gh release create "v$VN" "Memora-$VN.apk" --title "Memora $VN" --notes "$NOTES"
           fi
