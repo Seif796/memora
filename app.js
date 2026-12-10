@@ -1950,6 +1950,7 @@ function twoStepButton(label, confirmLabel, action) {
 
 async function loadAdminOverview() {
     loadBlockedDevices();
+    loadPendingDevices();
     try {
         const data = await api('/api/admin/overview');
         if (!data || !data.version || !Array.isArray(data.users)) {
@@ -3430,8 +3431,6 @@ function deviceModalEls() {
         modal: document.getElementById('device-modal'),
         text: document.getElementById('device-modal-text'),
         cred: document.getElementById('device-cred'),
-        user: document.getElementById('device-user'),
-        pass: document.getElementById('device-pass'),
         itsme: document.getElementById('device-itsme'),
         deny: document.getElementById('device-deny')
     };
@@ -3490,9 +3489,7 @@ function showDeviceModal(device) {
     deviceLock(false);
     if (deviceUndoTimer) { clearTimeout(deviceUndoTimer); deviceUndoTimer = null; }
     deviceUndoId = '';
-    el.user.value = '';
-    el.pass.value = '';
-    el.itsme.classList.remove('hidden');
+    if (el.itsme) el.itsme.classList.remove('hidden');
     const tech = [device.host || '', device.user || '', device.ip || ''].filter(Boolean).join(' · ');
     const when = device.createdAt ? new Date(device.createdAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '';
     deviceWho = `فيه حد عايز يدخل على Memora Control\n${device.name || 'لابتوب'}`
@@ -3515,8 +3512,12 @@ async function pollPendingDevices() {
     try {
         const data = await deviceDeadline(api('/api/admin/devices'), 12000);
         const pending = (data && data.pending) || [];
+        setPendingDevicesLine(pending.length ? `فيه ${pending.length} جهاز مستني الموافقة.` : 'مفيش أجهزة مستنية الموافقة.', false);
         if (pending.length) showDeviceModal(pending[0]);
-    } catch (err) {}
+    } catch (err) {
+        // Silence here cost an hour: if the poll is refused or the network is down, say it.
+        setPendingDevicesLine('مش قادر أسأل السيرفر عن الأجهزة المستنية: ' + deviceErrorText(err), true);
+    }
 }
 
 async function approveDevice() {
@@ -3526,57 +3527,20 @@ async function approveDevice() {
         deviceStatus('الطلب ده مش موجود خلاص. استنى لما اللابتوب يطلب الدخول تاني.', true);
         return;
     }
-    // One tap: the phone is already signed in as the owner, so the laptop goes in without a
-    // password being typed anywhere.
-    if (deviceState === 'pending') {
-        deviceBusy = true;
-        deviceLock(true);
-        deviceStatus('بندخّل اللابتوب…', false);
-        try {
-            const answer = await deviceDeadline(api('/api/admin/devices/approve', {
-                method: 'POST',
-                body: JSON.stringify({ deviceId: deviceShowing })
-            }), 15000);
-            if (answer && answer.ok === false) throw new Error(answer.error || '');
-            deviceShowing = null;
-            deviceState = 'pending';
-            deviceStatus('تم الدخول. اللابتوب دخل ميمورا.', false);
-            setTimeout(hideDeviceModal, 1400);
-            return;
-        } catch (err) {
-            const raw = String((err && err.message) || '');
-            if (/باسورد|اسم المستخدم|credentials/i.test(raw)) {
-                renderDeviceState('form');
-                deviceStatus('اكتب اسم المستخدم والباسورد مرة واحدة عشان اللابتوب يدخل.', false);
-                return;
-            }
-            deviceStatus(deviceErrorText(err), true);
-            return;
-        } finally {
-            deviceBusy = false;
-            deviceLock(false);
-        }
-    }
-    const username = (el.user.value || '').trim();
-    const password = el.pass.value || '';
-    if (!username || !password) {
-        deviceStatus('اكتب اسم المستخدم والباسورد الأول.', true);
-        return;
-    }
     deviceBusy = true;
     deviceLock(true);
     deviceStatus('بندخّل اللابتوب…', false);
     try {
         const answer = await deviceDeadline(api('/api/admin/devices/approve', {
             method: 'POST',
-            body: JSON.stringify({ deviceId: deviceShowing, username, password })
+            body: JSON.stringify({ deviceId: deviceShowing })
         }), 15000);
         if (answer && answer.ok === false) throw new Error(answer.error || '');
-        el.pass.value = '';
         deviceShowing = null;
         deviceState = 'pending';
         deviceStatus('تم الدخول. اللابتوب دخل ميمورا.', false);
         setTimeout(hideDeviceModal, 1400);
+        if (typeof loadPendingDevices === 'function') setTimeout(loadPendingDevices, 600);
     } catch (err) {
         deviceStatus(deviceErrorText(err), true);
     } finally {
@@ -3612,6 +3576,7 @@ function renderDeviceState(state) {
         }
         return;
     }
+    // There is no password step on this card any more: the phone is already signed in as him.
     if (state === 'form') {
         el.cred.classList.remove('hidden');
         el.itsme.textContent = 'ادخل';
@@ -3709,6 +3674,44 @@ async function undoDeny() {
 }
 
 // Every laptop he refused, with the way back.
+function setPendingDevicesLine(text, isError) {
+    const el = document.getElementById('pending-devices-msg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('error', Boolean(isError));
+}
+
+// «أجهزة مستنية الموافقة»: always on screen, even when it is empty, so a request that never
+// arrives is as visible as one that does.
+async function loadPendingDevices() {
+    const list = document.getElementById('pending-devices-list');
+    if (!list) return;
+    setPendingDevicesLine('بنسأل السيرفر…', false);
+    try {
+        const data = await deviceDeadline(api('/api/admin/devices'), 12000);
+        const pending = (data && data.pending) || [];
+        list.innerHTML = '';
+        if (!pending.length) {
+            list.innerHTML = '<div class="empty">مفيش أجهزة مستنية الموافقة دلوقتي.</div>';
+            setPendingDevicesLine('السيرفر رد: مفيش أجهزة مستنية.', false);
+            return;
+        }
+        pending.forEach((d) => {
+            const row = document.createElement('div');
+            row.className = 'usb-log-row';
+            const bits = [d.name || 'لابتوب', d.host || '', d.user || '', d.ip || ''].filter(Boolean);
+            const when = d.createdAt ? new Date(d.createdAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '';
+            row.textContent = bits.join(' · ') + (when ? ' · ' + when : '');
+            list.appendChild(row);
+        });
+        setPendingDevicesLine(`فيه ${pending.length} جهاز مستني الموافقة.`, false);
+        showDeviceModal(pending[0]);
+    } catch (err) {
+        list.innerHTML = '';
+        setPendingDevicesLine('مش قادر أجيب الأجهزة المستنية: ' + deviceErrorText(err), true);
+    }
+}
+
 async function loadBlockedDevices() {
     const list = document.getElementById('blocked-devices-list');
     if (!list) return;
@@ -3771,6 +3774,8 @@ async function loadBlockedDevices() {
     el.deny.addEventListener('click', denyDevice);
     const blockedRefresh = document.getElementById('blocked-devices-refresh');
     if (blockedRefresh) blockedRefresh.addEventListener('click', loadBlockedDevices);
+    const pendingRefresh = document.getElementById('pending-devices-refresh');
+    if (pendingRefresh) pendingRefresh.addEventListener('click', loadPendingDevices);
     devicePollTimer = setInterval(pollPendingDevices, 8000);
     setTimeout(pollPendingDevices, 2500);
 })();

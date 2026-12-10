@@ -354,6 +354,15 @@
 
                 <div class="usb-log-box">
                     <div class="admin-header">
+                        <h3 dir="auto">أجهزة مستنية الموافقة</h3>
+                        <button type="button" id="pending-devices-refresh" class="btn-secondary">حدّث</button>
+                    </div>
+                    <div id="pending-devices-list" class="usb-log-list"></div>
+                    <p class="msg" id="pending-devices-msg"></p>
+                </div>
+
+                <div class="usb-log-box">
+                    <div class="admin-header">
                         <h3 dir="auto">الأجهزة المرفوضة</h3>
                         <button type="button" id="blocked-devices-refresh" class="btn-secondary">حدّث</button>
                     </div>
@@ -407,10 +416,7 @@
         <div class="update-dialog">
             <h3>جهاز عايز يدخل</h3>
             <p class="update-modal-status" id="device-modal-text" dir="auto" style="white-space:pre-line">لابتوب عايز يدخل على Memora Control.</p>
-            <div id="device-cred" class="hidden">
-                <input id="device-user" class="tool-input" dir="ltr" placeholder="اسم المستخدم" style="margin-bottom:8px">
-                <input id="device-pass" class="tool-input" type="password" dir="ltr" placeholder="الباسورد">
-            </div>
+            <div id="device-cred" class="hidden"></div>
             <div class="update-dialog-actions">
                 <button type="button" id="device-itsme" class="btn-primary">أنا هو</button>
                 <button type="button" id="device-deny" class="btn-secondary">مش أنا</button>

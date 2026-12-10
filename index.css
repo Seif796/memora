@@ -1884,3 +1884,8 @@ body.light .update-btn.has-update {
     border-color: rgba(255, 90, 90, 0.5);
     color: #ff6b6b;
 }
+
+/* The pending-devices line under the list: quiet when fine, red when the poll failed. */
+#pending-devices-msg { margin: 8px 2px 0; font-size: 13px; opacity: .75; min-height: 18px; }
+#pending-devices-msg.error { color: #ff6b6b; opacity: 1; }
+#pending-devices-list .empty { opacity: .6; font-size: 13px; padding: 6px 2px; }
