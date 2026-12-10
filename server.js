@@ -19,6 +19,7 @@ function normalizePhone(rawPhone) {
 const {
     initTelegramBot,
     sendTelegramMessage,
+    sendDeviceApprovalRequest,
     getReceiveSource,
     githubUpdate
 } = require(path.join(__dirname, 'telegram.js'));
@@ -1176,7 +1177,7 @@ function mergeDb(local, remote) {
     }
 
     // Sign Up (controlled by ALLOW_SIGNUP in Secert/.env)
-    // ---- Laptop access: a laptop asks, his phone is told, and only then can it get in ----
+    // ---- Laptop access: the laptop waits, the phone decides ----
     if (req.method === 'POST' && pathname === '/api/device/register') {
         try {
             const body = await readBody(req);
@@ -1191,92 +1192,40 @@ function mergeDb(local, remote) {
                 return sendJson(res, 403, { error: 'الجهاز ده مرفوض ومش هيدخل تاني.', blocked: true });
             }
 
-            const known = data.devices.find((d) => d.deviceId === deviceId && d.status === 'approved');
-            if (known) return sendJson(res, 200, { known: true, deviceId, name: known.name });
-
-            const requestId = crypto.randomBytes(8).toString('hex');
+            let device = data.devices.find((d) => d.deviceId === deviceId);
+            if (device && device.status === 'approved') return sendJson(res, 200, { status: 'approved' });
+            if (!device) {
+                device = { deviceId, name: deviceName, status: 'pending', createdAt: new Date().toISOString() };
+                data.devices.push(device);
+                saveAndSync(data);
+            }
             try {
-                await sendDeviceApprovalRequest(requestId, deviceName, '', null, {});
+                await sendDeviceApprovalRequest(`dev-${deviceId}`, deviceName, '', null, {});
             } catch (err) {
                 console.log('[Device] Telegram notice failed:', err.message);
             }
-            return sendJson(res, 200, { known: false, requestId });
+            return sendJson(res, 200, { status: 'pending', deviceId });
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
         }
     }
 
-    if (req.method === 'GET' && pathname === '/api/device/state') {
-        const requestId = url.searchParams.get('id') || '';
-        return sendJson(res, 200, { status: requestId ? getDeviceApprovalStatus(requestId) : 'pending' });
-    }
-
-    if (req.method === 'POST' && pathname === '/api/device/deny') {
-        try {
-            const body = await readBody(req);
-            const deviceId = String(body.deviceId || '').trim();
-            if (!deviceId) return sendJson(res, 400, { error: 'deviceId مطلوب' });
-            const data = db.readDb();
-            if (!Array.isArray(data.blockedDevices)) data.blockedDevices = [];
-            if (!data.blockedDevices.includes(deviceId)) data.blockedDevices.push(deviceId);
-            if (Array.isArray(data.devices)) data.devices = data.devices.filter((d) => d.deviceId !== deviceId);
-            data.sessions = (data.sessions || []).filter((s) => s.deviceId !== deviceId);
+    if (req.method === 'GET' && pathname === '/api/device/await') {
+        const deviceId = String(url.searchParams.get('deviceId') || '').trim();
+        const data = db.readDb();
+        if (!Array.isArray(data.blockedDevices)) data.blockedDevices = [];
+        if (data.blockedDevices.includes(deviceId)) return sendJson(res, 403, { status: 'denied', blocked: true });
+        const device = (Array.isArray(data.devices) ? data.devices : []).find((d) => d.deviceId === deviceId);
+        if (!device) return sendJson(res, 200, { status: 'unknown' });
+        if (device.status !== 'approved') return sendJson(res, 200, { status: device.status || 'pending' });
+        // The laptop collects its own token once, then keeps it.
+        if (device.token && !device.tokenClaimed) {
+            device.tokenClaimed = true;
             saveAndSync(data);
-            logEvent('device-deny', null, deviceId);
-            return sendJson(res, 200, { ok: true });
-        } catch (err) {
-            return sendJson(res, 400, { error: err.message });
+            return sendJson(res, 200, { status: 'approved', token: device.token, user: { email: device.email || '', username: device.name, role: 'admin' } });
         }
-    }
-
-    if (req.method === 'POST' && pathname === '/api/device/enter') {
-        try {
-            const body = await readBody(req);
-            const deviceId = String(body.deviceId || '').trim();
-            const deviceName = String(body.deviceName || 'Laptop').trim().slice(0, 80);
-            const email = String(body.email || '').trim().toLowerCase();
-            const password = String(body.password || '');
-            if (!deviceId) return sendJson(res, 400, { error: 'deviceId مطلوب' });
-            if (!email || !password) return sendJson(res, 400, { error: 'اكتب الإيميل والباسورد.' });
-
-            const data = db.readDb();
-            if (!Array.isArray(data.devices)) data.devices = [];
-            if (!Array.isArray(data.blockedDevices)) data.blockedDevices = [];
-            if (data.blockedDevices.includes(deviceId)) {
-                return sendJson(res, 403, { error: 'الجهاز ده مرفوض ومش هيدخل تاني.', blocked: true });
-            }
-
-            const existing = data.devices.find((d) => d.deviceId === deviceId);
-            if (existing && existing.passwordHash) {
-                // A laptop that already has its own credential: it must match.
-                if (String(existing.email || '').toLowerCase() !== email) {
-                    return sendJson(res, 403, { error: 'الجهاز ده متسجل بإيميل تاني.' });
-                }
-                const ok = verifyPassword(password, existing.passwordHash);
-                if (!ok) return sendJson(res, 403, { error: 'الباسورد غلط.' });
-            } else {
-                // First entry: these become this laptop's own credential, stored here.
-                if (password.length < 10) return sendJson(res, 400, { error: 'الباسورد لازم ١٠ حروف على الأقل.' });
-                const record = existing || { deviceId, name: deviceName, createdAt: new Date().toISOString() };
-                record.email = email;
-                record.passwordHash = hashPassword(password);
-                record.status = 'approved';
-                record.approvedAt = new Date().toISOString();
-                if (!existing) data.devices.push(record);
-            }
-
-            const token = crypto.randomBytes(24).toString('hex');
-            data.sessions.push({ token, userId: null, deviceId, createdAt: new Date().toISOString() });
-            saveAndSync(data);
-            logEvent('device-enter', null, deviceId);
-            return sendJson(res, 200, {
-                ok: true,
-                token,
-                user: { email, username: deviceName, role: 'admin' }
-            });
-        } catch (err) {
-            return sendJson(res, 400, { error: err.message });
-        }
+        if (device.token) return sendJson(res, 200, { status: 'approved', claimed: true });
+        return sendJson(res, 200, { status: 'approved' });
     }
 
     if (req.method === 'POST' && pathname === '/api/auth/signup') {
@@ -1667,6 +1616,79 @@ function mergeDb(local, remote) {
             us.forEach((u, i) => d.tasks.unshift({ id: Date.now() + i, userId: u.id, title: t, note: String(b.note || "").trim(), placeName: "", lat: null, lng: null, radius: 200, dueAt, reminded: false, done: false, notified: false, createdAt: new Date().toISOString(), fromAdmin: true }));
             saveAndSync(d);
             return sendJson(res, 200, { ok: true, created: us.length, accounts: all.length, skipped: all.length - us.length });
+        }
+
+        // The phone sees the laptops that are waiting, and decides.
+        if (req.method === 'GET' && pathname === '/api/admin/devices') {
+            const data = db.readDb();
+            const devices = Array.isArray(data.devices) ? data.devices : [];
+            const blocked = Array.isArray(data.blockedDevices) ? data.blockedDevices : [];
+            return sendJson(res, 200, {
+                ownerSet: Boolean(data.ownerCredential && data.ownerCredential.passwordHash),
+                pending: devices.filter((d) => d.status !== 'approved').map((d) => ({ deviceId: d.deviceId, name: d.name, createdAt: d.createdAt })),
+                approved: devices.filter((d) => d.status === 'approved').map((d) => ({ deviceId: d.deviceId, name: d.name, email: d.email || '', approvedAt: d.approvedAt })),
+                blocked
+            });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/devices/approve') {
+            try {
+                const body = await readBody(req);
+                const deviceId = String(body.deviceId || '').trim();
+                const username = String(body.username || '').trim().toLowerCase();
+                const password = String(body.password || '');
+                if (!deviceId) return sendJson(res, 400, { error: 'deviceId مطلوب' });
+                if (!username || !password) return sendJson(res, 400, { error: 'اكتب اسم المستخدم والباسورد.' });
+
+                const data = db.readDb();
+                if (!Array.isArray(data.devices)) data.devices = [];
+                const device = data.devices.find((d) => d.deviceId === deviceId);
+                if (!device) return sendJson(res, 404, { error: 'الجهاز مش موجود.' });
+
+                // First approval sets the owner credential; every later one must match it.
+                if (data.ownerCredential && data.ownerCredential.passwordHash) {
+                    if (String(data.ownerCredential.username || '').toLowerCase() !== username) {
+                        return sendJson(res, 403, { error: 'اسم المستخدم غلط.' });
+                    }
+                    if (!verifyPassword(password, data.ownerCredential.passwordHash)) {
+                        return sendJson(res, 403, { error: 'الباسورد غلط.' });
+                    }
+                } else {
+                    if (password.length < 10) return sendJson(res, 400, { error: 'الباسورد لازم ١٠ حروف على الأقل.' });
+                    data.ownerCredential = { username, passwordHash: hashPassword(password), setAt: new Date().toISOString() };
+                }
+
+                const token = crypto.randomBytes(24).toString('hex');
+                device.status = 'approved';
+                device.email = username;
+                device.approvedAt = new Date().toISOString();
+                device.token = token;
+                device.tokenClaimed = false;
+                data.sessions.push({ token, userId: null, deviceId, createdAt: new Date().toISOString() });
+                saveAndSync(data);
+                logEvent('device-approve', null, deviceId);
+                return sendJson(res, 200, { ok: true });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/devices/deny') {
+            try {
+                const body = await readBody(req);
+                const deviceId = String(body.deviceId || '').trim();
+                if (!deviceId) return sendJson(res, 400, { error: 'deviceId مطلوب' });
+                const data = db.readDb();
+                if (!Array.isArray(data.blockedDevices)) data.blockedDevices = [];
+                if (!data.blockedDevices.includes(deviceId)) data.blockedDevices.push(deviceId);
+                if (Array.isArray(data.devices)) data.devices = data.devices.filter((d) => d.deviceId !== deviceId);
+                data.sessions = (data.sessions || []).filter((s) => s.deviceId !== deviceId);
+                saveAndSync(data);
+                logEvent('device-deny', null, deviceId);
+                return sendJson(res, 200, { ok: true });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
         }
 
         // Everything typed into the panel's assistant is mirrored to his Telegram, labelled.

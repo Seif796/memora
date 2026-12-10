@@ -23,7 +23,8 @@ function readDb() {
             blockedIps: Array.isArray(parsed.blockedIps) ? parsed.blockedIps : [],
             // Laptops he let in, and the ones he refused for good.
             devices: Array.isArray(parsed.devices) ? parsed.devices : [],
-            blockedDevices: Array.isArray(parsed.blockedDevices) ? parsed.blockedDevices : []
+            blockedDevices: Array.isArray(parsed.blockedDevices) ? parsed.blockedDevices : [],
+            ownerCredential: parsed.ownerCredential || null
         };
     } catch {
         return emptyDb();
@@ -37,7 +38,8 @@ function writeDb(data) {
         sessions: data.sessions || [],
         tasks: data.tasks || [],
         devices: Array.isArray(data.devices) ? data.devices : [],
-        blockedDevices: Array.isArray(data.blockedDevices) ? data.blockedDevices : []
+        blockedDevices: Array.isArray(data.blockedDevices) ? data.blockedDevices : [],
+        ownerCredential: data.ownerCredential || null
     };
 
     // Any caller that does not touch blockedIps must not wipe it.
