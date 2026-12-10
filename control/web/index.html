@@ -1219,7 +1219,7 @@ async function connect(saved) {
     setGateHead('waiting');
     $('gateMsg').className = 'msg';
     $('gateMsg').textContent = '';
-    $('gateNotice').textContent = 'بعتنا للموبايل طلب دخول. افتح ميمورا على الموبايل، هتلاقي «فيه حد عايز يدخل»، دوس «ادخل» وهو داخل على طول.';
+    $('gateNotice').textContent = 'بنطلب من الموبايل يدخّلك…';
     gateCheckUpdate(false);
     await registerDevice();
     return;
@@ -1350,6 +1350,8 @@ async function registerDevice() {
     if (res.status === 403) { showLocked(data.error || ''); return; }
     if (!res.ok) { await failGate({ status: res.status, body: data }); return; }
     connFailed = false;
+    // Only now, after the server took the request, does the screen say it was sent.
+    $('gateNotice').textContent = 'بعتنا للموبايل طلب دخول. افتح ميمورا على الموبايل، هتلاقي «فيه حد عايز يدخل»، دوس «ادخل» وهو داخل على طول.';
     if (data.status === 'approved') { pollApproval(); }
   } catch (err) {
     await failGate();
@@ -1382,7 +1384,7 @@ $('lockedRetry').onclick = async () => {
     $('locked').classList.add('hidden');
     showGate();
     setGateState('بنستنى…', '');
-    $('gateNotice').textContent = 'بعتنا للموبايل. افتح تطبيق ميمورا، دوس «أنا هو»، واكتب بياناتك هناك.';
+    $('gateNotice').textContent = 'بعتنا للموبايل طلب دخول.';
     if (!waitTimer) waitTimer = setInterval(pollApproval, 2000);
   } catch (err) {
     msg.className = 'msg err';
