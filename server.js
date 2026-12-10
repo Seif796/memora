@@ -73,6 +73,7 @@ const {
     initTelegramBot,
     setPairCodeProvider,
     sendTelegramMessage,
+    getLastSend,
     sendDeviceApprovalRequest,
     getReceiveSource,
     githubUpdate
@@ -1459,14 +1460,38 @@ function mergeDb(local, remote) {
             } catch (err) {
                 sent = null;
             }
+            // If the button message is refused, the code still has to reach him: send it plainly.
+            let fallback = false;
+            if (!sent) {
+                try {
+                    sent = await sendTelegramMessage(
+                        'فيه لابتوب بيطلب يدخل Memora Control' +
+                        (device.name ? '\n' + device.name : '') +
+                        '\nكود الدخول: ' + code + '\nصالح ٥ دقايق ومرة واحدة. اكتبه في شاشة الانتظار.'
+                    );
+                    fallback = Boolean(sent);
+                } catch (err) {
+                    sent = null;
+                }
+            }
             if (!sent) {
                 const again = db.readDb();
                 again.pairCodes = (again.pairCodes || []).filter((c) => !(c.deviceId === deviceId && c.code === code));
                 saveAndSync(again);
-                return sendJson(res, 503, { error: 'البوت مش متوصل، فمش قادر أبعت الكود على تيليجرام. وصّل البوت من الإعدادات وجرّب تاني.' });
+                const why = (getLastSend() || {}).error || '';
+                return sendJson(res, 503, {
+                    error: 'مش قادر أبعت الكود على تيليجرام' + (why ? ': ' + why : '. وصّل البوت من الإعدادات وجرّب تاني.')
+                });
             }
             logEvent('pair-code-issue', null, deviceId);
-            return sendJson(res, 200, { ok: true, sent: true });
+            const delivered = getLastSend() || {};
+            return sendJson(res, 200, {
+                ok: true,
+                sent: true,
+                fallback,
+                chat: String(delivered.chat || ''),
+                messageId: Number(delivered.messageId || 0)
+            });
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
         }

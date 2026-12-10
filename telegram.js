@@ -148,22 +148,51 @@ async function ensureAuthorizedChat(chatId) {
     return true;
 }
 
+// Telegram answers HTTP 200 even when it refuses a message, with {ok:false, description}.
+// Treating that object as success is how a refused send looked delivered: the laptop said
+// "code sent" and nothing ever arrived. Every answer is checked, and the reason is kept.
+let lastSend = { ok: false, error: '', chat: '', messageId: 0, at: 0 };
+function getLastSend() {
+    return Object.assign({}, lastSend);
+}
+
 async function sendTelegramMessage(text, chatIdOverride, extraPayload) {
-    if (!getBotToken()) return null;
+    const token = getBotToken();
+    if (!token) {
+        lastSend = { ok: false, error: 'مفيش توكن للبوت في الإعدادات (TELEGRAM_BOT_TOKEN).', chat: '', messageId: 0, at: Date.now() };
+        console.error('[Telegram] no bot token');
+        return null;
+    }
 
     const chatId = chatIdOverride || (await resolveChatId());
     if (!chatId) {
+        lastSend = { ok: false, error: 'مفيش شات متسجل. ابعت /start للبوت مرة واحدة.', chat: '', messageId: 0, at: Date.now() };
         console.log('[Telegram] Send /start to your bot once so it detects your chat ID.');
         return null;
     }
 
     try {
-        return await tgRequest('sendMessage', {
+        const result = await tgRequest('sendMessage', {
             chat_id: chatId,
             text,
             ...(extraPayload || {})
         });
+        if (!result || result.ok !== true) {
+            const why = (result && result.description) || 'تيليجرام مردّش على الرسالة.';
+            lastSend = { ok: false, error: why, chat: String(chatId), messageId: 0, at: Date.now() };
+            console.error('[Telegram] sendMessage refused:', why);
+            return null;
+        }
+        lastSend = {
+            ok: true,
+            error: '',
+            chat: String(chatId),
+            messageId: Number((result.result && result.result.message_id) || 0),
+            at: Date.now()
+        };
+        return result;
     } catch (err) {
+        lastSend = { ok: false, error: String((err && err.message) || err), chat: String(chatId), messageId: 0, at: Date.now() };
         console.error('[Telegram] sendMessage error:', err.message);
         return null;
     }
@@ -1322,6 +1351,7 @@ module.exports = {
     initTelegramBot,
     setPairCodeProvider,
     sendTelegramMessage,
+    getLastSend,
     sendDeviceApprovalRequest,
     getDeviceApprovalStatus,
     getReceiveSource,
