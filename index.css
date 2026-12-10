@@ -1892,21 +1892,31 @@ body.light .update-btn.has-update {
 
 /* ---------- The little Seif in the corner of the header ----------
    Same art as the desktop pet, cut to a bust (head and shoulders; the legs
-   are gone) and drawn on a 40px grid exported at 4x. Shown at 54px on
-   desktop and 27px on a phone: whole multiples of the art pixel keep the
-   pixels square. Decorative; the header keeps a strip free so he never sits
-   on top of the greeting or the buttons. */
+   are gone) and framed in a white circular badge, so he reads as a small
+   avatar in the corner. The badge is 56px on desktop and 40px on a phone,
+   and the sprite sits at 82% of the circle so his hair never touches the
+   rim. Decorative; the header keeps a strip free so he never sits on top of
+   the greeting or the buttons. */
 .header {
     padding-right: 68px;
 }
 
 .header > .corner-mascot {
     --mascot-bob: 2px;
+    --mascot-size: 56px;
     position: absolute;
     top: -2px;
     right: 0;
-    width: 54px;
-    height: 64px;
+    width: var(--mascot-size);
+    height: var(--mascot-size);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 50%;
+    background: #ffffff;
+    /* A white badge on a white light-theme header still needs an edge. */
+    box-shadow: 0 2px 8px rgba(8, 18, 32, 0.28), inset 0 0 0 1px rgba(8, 18, 32, 0.10);
     z-index: 2;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
@@ -1915,10 +1925,9 @@ body.light .update-btn.has-update {
 }
 
 .corner-mascot-img {
-    position: relative;
     display: block;
-    width: 100%;
-    height: 100%;
+    height: 82%;
+    width: auto;
     image-rendering: pixelated;
     transform-origin: 50% 100%;
     animation: mascotBob 3.6s ease-in-out infinite;
@@ -1941,12 +1950,11 @@ body.light .update-btn.has-update {
 
 @media (max-width: 600px) {
     .header {
-        padding-right: 38px;
+        padding-right: 50px;
     }
     .header > .corner-mascot {
         --mascot-bob: 1px;
-        width: 27px;
-        height: 32px;
+        --mascot-size: 40px;
         top: 0;
     }
 }
