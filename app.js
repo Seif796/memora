@@ -899,6 +899,24 @@ function showAppView(user) {
 //      be downloaded and installed by Android. Nothing inside the page can install it.
 const APP_VERSION = String(window.MEMORA_APP_VERSION || '').trim();
 if (appVersionChip && APP_VERSION) appVersionChip.textContent = `v${APP_VERSION}`;
+
+// A new build marks itself on the logo: the pill carries the version, one tap clears it, and
+// the next version brings it back because what is stored is the version he dismissed.
+const NEW_BUILD_BADGE_KEY = 'memora_new_badge_seen';
+(function initNewBuildBadge() {
+    const badge = document.getElementById('new-build-badge');
+    const label = document.getElementById('new-build-badge-text');
+    if (!badge || !APP_VERSION) return;
+    if (label) label.textContent = APP_VERSION;
+    let seen = '';
+    try { seen = String(localStorage.getItem(NEW_BUILD_BADGE_KEY) || ''); } catch (err) {}
+    if (seen === APP_VERSION) { badge.classList.add('hidden'); return; }
+    badge.classList.remove('hidden');
+    badge.addEventListener('click', () => {
+        try { localStorage.setItem(NEW_BUILD_BADGE_KEY, APP_VERSION); } catch (err) {}
+        badge.classList.add('hidden');
+    });
+})();
 if (appVersionChip && APP_VERSION) appVersionChip.textContent = `v${APP_VERSION}`;
 
 // A logo the owner set from the Telegram panel lives on the server. If there is one, use it;

@@ -1408,6 +1408,9 @@ async function checkControlUpdate(force) {
   }
   return info;
 }
+// The modal sits at the end of the page, after this script, so its buttons are wired once the
+// document is parsed instead of at parse time.
+document.addEventListener('DOMContentLoaded', () => {
 $('ctrlUpdateLater').onclick = () => {
   $('ctrlUpdateModal').classList.add('hidden');
   $('ctrlUpdateNow').classList.remove('hidden');
@@ -1433,6 +1436,7 @@ $('ctrlUpdateNow').onclick = async () => {
 };
 // On launch, once the window is up, ask quietly. Nothing shows when there is no update.
 setTimeout(() => { checkControlUpdate(false); }, 1500);
+});
 
 // boot: keep the session so the owner does not retype the password
 $('loginServer').value = S.server;
