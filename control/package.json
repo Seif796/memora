@@ -31,7 +31,7 @@
       "target": [
         "portable"
       ],
-      "artifactName": "MemoraControl-${version}.exe",
+      "artifactName": "MemoraControl-Setup-${version}.exe",
       "signAndEditExecutable": false
     },
     "compression": "normal",
@@ -40,7 +40,7 @@
       "ar"
     ],
     "portable": {
-      "artifactName": "MemoraControl-${version}.exe"
+      "artifactName": "MemoraControl-Setup-${version}.exe"
     }
   }
 }

@@ -1517,13 +1517,18 @@ async function startOtaUpdate() {
             throw new Error('مش قادر يخزّن التحديث على الموبايل');
         }
         setProgress(100);
-        setUpdateStatus(`خلص. النسخة v${version} جاهزة — دوس شغّلها وهتلاقي التطبيق عليها.`);
+        setUpdateStatus(`خلص. النسخة v${version} جاهزة — بفتحها دلوقتي.`);
         updateAction = 'ota-restart';
         if (updateActionBtn) {
-            updateActionBtn.textContent = 'شغّل النسخة الجديدة';
+            updateActionBtn.textContent = 'افتح النسخة الجديدة';
             updateActionBtn.classList.remove('hidden');
             updateActionBtn.disabled = false;
         }
+        // One tap is the whole update: the download already happened, so open it now
+        // instead of asking for a second tap.
+        setTimeout(() => {
+            try { window.MemoraOta.restart(); } catch (err) {}
+        }, 1200);
     } catch (err) {
         setUpdateStatus(`مش قادر أنزّل التحديث: ${err.message || err}`, true);
         showProgressBar(false);

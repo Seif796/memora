@@ -118,22 +118,28 @@ function isInstalledBuild() {
     return !process.env.PORTABLE_EXECUTABLE_FILE;
 }
 
+// Published as a setup file now: double-clicking it installs the app and its shortcut.
 function desktopAssetName(version) {
-    return `MemoraControl-${version}.exe`;
+    return `MemoraControl-Setup-${version}.exe`;
 }
 
-function desktopAssetUrl(version) {
-    return `https://github.com/${REPO}/releases/download/v${version}/${desktopAssetName(version)}`;
+function desktopAssetNames(version) {
+    return [desktopAssetName(version), `MemoraControl-${version}.exe`];
+}
+
+function desktopAssetUrl(version, name) {
+    return `https://github.com/${REPO}/releases/download/v${version}/${name || desktopAssetName(version)}`;
 }
 
 async function assetExists(version) {
-    try {
-        const res = await request(desktopAssetUrl(version), { method: 'HEAD' });
-        res.resume();
-        return res.statusCode === 200;
-    } catch (err) {
-        return false;
+    for (const name of desktopAssetNames(version)) {
+        try {
+            const res = await request(desktopAssetUrl(version, name), { method: 'HEAD' });
+            res.resume();
+            if (res.statusCode === 200) return true;
+        } catch (err) {}
     }
+    return false;
 }
 
 // The control panel has its own version line, kept in version.json next to the app's.
@@ -254,12 +260,12 @@ function ensureInstalled() {
 
 function createWindow() {
     mainWindow = new BrowserWindow({
-        width: 470,
-        height: 940,
-        minWidth: 380,
-        minHeight: 600,
-        title: 'Memora',
-        backgroundColor: '#0b1220',
+        width: 1140,
+        height: 840,
+        minWidth: 820,
+        minHeight: 620,
+        title: 'Memora Control',
+        backgroundColor: '#0a0e13',
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'),
@@ -312,11 +318,19 @@ ipcMain.handle('memora:server', (event, url) => {
     return { ok: true, server: clean };
 });
 
-ipcMain.handle('memora:install', async (event, version) => {
+async function installUpdate(version) {
     if (process.platform !== 'win32') return { ok: false, error: 'Windows only' };
     try {
         const file = path.join(os.tmpdir(), desktopAssetName(version));
-        await downloadTo(desktopAssetUrl(version), file);
+        let downloaded = false;
+        for (const name of desktopAssetNames(version)) {
+            try {
+                await downloadTo(desktopAssetUrl(version, name), file);
+                downloaded = true;
+                break;
+            } catch (err) {}
+        }
+        if (!downloaded) return { ok: false, error: 'مش لاقي ملف التحديث على جيت هاب.' };
         // Never replace this exe with a file whose fingerprint does not match the one
         // published for that version.
         const expected = await expectedDesktopSha(version);
@@ -336,7 +350,21 @@ ipcMain.handle('memora:install', async (event, version) => {
     } catch (err) {
         return { ok: false, error: String((err && err.message) || err) };
     }
-});
+}
+
+ipcMain.handle('memora:install', (event, version) => installUpdate(version));
+
+// One tap is the app itself: a newer build is downloaded and applied on launch,
+// so there is no separate release or install step to remember.
+async function autoUpdateOnLaunch() {
+    try {
+        const info = await checkForUpdate();
+        if (info && info.update && info.latestVersion) {
+            const result = await installUpdate(info.latestVersion);
+            if (!result || !result.ok) showNotification(info);
+        }
+    } catch (err) {}
+}
 
 const single = app.requestSingleInstanceLock();
 if (!single) {
@@ -353,6 +381,7 @@ if (!single) {
         notifiedVersion = String(readConfig().notifiedVersion || '');
         ensureInstalled();
         createWindow();
+        setTimeout(autoUpdateOnLaunch, 3000);
         setTimeout(backgroundCheck, 8000);
         setInterval(backgroundCheck, CHECK_MS);
     });

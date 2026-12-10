@@ -1,8 +1,8 @@
 {
-  "version": "2.6.12",
-  "notes": "التحديث بقى ينزل من غير ما يقولك الملفات مش مطابقة. تحسينات على لوحة التحكم في البوت.",
-  "desktopVersion": "2.6.12",
-  "desktopSha256": "b256d3524c5cf09732a8d9664faa2c8adef29627a2debf8c58257557013abcad",
+  "version": "2.6.13",
+  "notes": "التحديث بقى دوسة واحدة: بينزّل ويفتح النسخة الجديدة على طول من غير خطوة تانية. وملفات الويندوز بقت setup.exe.",
+  "desktopVersion": "2.6.13",
+  "desktopSha256": "c9ddddc8a513f0145c042db8c18b926ce8ce436dbd2d83eba63ecf0747f045d9",
   "controlVersion": "1.0.0",
-  "controlSha256": "6f32d66a0979440d6e50aedb5dc8861d3d412bb34a395b59d06553d2a434fe5a"
+  "controlSha256": "f684cbf0c372a3e652db994da813eda9d0fd3ed9ce37faf247008ae7cfe5186b"
 }

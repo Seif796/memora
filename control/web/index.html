@@ -5,220 +5,699 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Memora Control</title>
 <style>
-  :root { --bg:#0b1017; --card:#131b25; --line:#22303f; --text:#e8f0f8; --dim:#8ea3b8; --accent:#35b6f0; --danger:#ff6b6b; --ok:#4ad295; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font-family:"Segoe UI",Tahoma,sans-serif; }
-  header { display:flex; align-items:center; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:5; }
-  header h1 { font-size:1rem; margin:0; font-weight:600; }
-  .pill { font-size:.75rem; padding:3px 9px; border-radius:999px; border:1px solid var(--line); color:var(--dim); }
-  .pill.ok { color:var(--ok); border-color:#1f4c3a; }
-  main { padding:16px 18px 40px; display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); }
-  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
-  h2 { font-size:.92rem; margin:0 0 10px; font-weight:600; }
-  input, button, select { font-family:inherit; font-size:.86rem; }
-  input { width:100%; padding:9px 11px; border-radius:9px; border:1px solid var(--line); background:#0f1620; color:var(--text); margin-bottom:8px; }
-  button { padding:8px 12px; border-radius:9px; border:1px solid var(--line); background:#182333; color:var(--text); cursor:pointer; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#04121c; font-weight:600; }
-  button.danger { background:#2a1518; border-color:#54232a; color:var(--danger); }
-  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  .row > * { flex:0 0 auto; }
-  .row input { flex:1 1 120px; margin:0; }
-  ul { list-style:none; margin:8px 0 0; padding:0; display:grid; gap:6px; }
-  li { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 9px; border:1px solid var(--line); border-radius:9px; font-size:.82rem; }
-  .muted { color:var(--dim); font-size:.78rem; }
-  .hidden { display:none !important; }
-  #login { max-width:360px; margin:12vh auto; }
-  #msg { font-size:.8rem; min-height:1.1rem; color:var(--dim); }
-  .err { color:var(--danger); }
-  .ok { color:var(--ok); }
-  .logo-preview { width:56px; height:56px; border-radius:12px; border:1px solid var(--line); object-fit:cover; }
+  :root{
+    --bg:#0a0e13; --panel:#121820; --panel2:#171f29; --line:#222c38; --line2:#2f3b4a;
+    --text:#e8eef5; --dim:#8b98a8; --accent:#3b82f6; --accent2:#2f6fe0;
+    --ok:#3fb950; --warn:#d29922; --danger:#f85149; --radius:16px;
+  }
+  *{box-sizing:border-box}
+  html,body{max-width:100%;overflow-x:hidden}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:"Segoe UI",Tahoma,system-ui,sans-serif;font-size:13.5px;line-height:1.55}
+  button{font-family:inherit;cursor:pointer}
+  input,select{font-family:inherit}
+  .hidden{display:none!important}
+  svg{flex:0 0 auto}
+
+  /* login */
+  #login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
+    background:radial-gradient(900px 480px at 50% -10%,#132033 0%,var(--bg) 70%)}
+  .login-card{width:390px;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:28px;
+    box-shadow:0 24px 60px #00000055}
+  .login-head{display:flex;align-items:center;gap:11px;margin-bottom:18px}
+  .login-head img{width:38px;height:38px;border-radius:11px;object-fit:cover;background:#0b0f14}
+  .login-card h1{font-size:16.5px;margin:0}
+  .login-card p.sub{margin:2px 0 0;color:var(--dim);font-size:12px}
+  .field{margin-bottom:13px}
+  .field label{display:block;font-size:11.5px;color:var(--dim);margin-bottom:6px}
+  .field input{width:100%;padding:10px 12px;border-radius:11px;border:1px solid var(--line);background:#0b0f14;color:var(--text);outline:none;font-size:13px}
+  .field input:focus{border-color:var(--accent);box-shadow:0 0 0 3px #3b82f622}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:9px 14px;border-radius:10px;
+    border:1px solid var(--line2);background:var(--panel2);color:var(--text);font-size:12.5px;font-weight:500;
+    transition:background .12s,border-color .12s,opacity .12s}
+  .btn:hover{background:#1d2733;border-color:#3a4757}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .btn.primary:hover{background:var(--accent2);border-color:var(--accent2)}
+  .btn.danger{color:#ffb3ae;border-color:#5c2a2a;background:#2a1518}
+  .btn.danger:hover{background:#341a1d}
+  .btn.ghost{background:transparent}
+  .btn.ghost:hover{background:var(--panel2)}
+  .btn.sm{padding:6px 10px;font-size:11.5px;border-radius:8px}
+  .btn:disabled{opacity:.5;cursor:default}
+  .btn.block{width:100%}
+
+  /* shell */
+  .shell{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
+  aside{background:var(--panel);border-inline-start:1px solid var(--line);padding:16px 12px 12px;
+    display:flex;flex-direction:column;gap:3px;position:sticky;top:0;height:100vh}
+  .brand{display:flex;align-items:center;gap:9px;padding:4px 8px 18px}
+  .brand img{width:30px;height:30px;border-radius:9px;object-fit:cover;background:#0b0f14}
+  .brand b{font-size:13.5px;letter-spacing:.2px}
+  .nav-group{font-size:10.5px;color:#5f6b7a;padding:12px 10px 6px;letter-spacing:.6px}
+  .nav-item{display:flex;align-items:center;gap:10px;padding:8.5px 10px;border-radius:9px;color:var(--dim);
+    border:1px solid transparent;background:none;text-align:start;font-size:12.5px;width:100%;transition:background .12s,color .12s}
+  .nav-item:hover{background:var(--panel2);color:var(--text)}
+  .nav-item.active{background:#1b2a44;border-color:#2b4370;color:#d6e4ff}
+  .nav-spacer{flex:1}
+  .who{padding:10px 8px 6px;border-top:1px solid var(--line);font-size:11px;color:var(--dim);word-break:break-all}
+
+  main{padding:20px 26px 26px;display:flex;flex-direction:column;min-height:100vh;max-width:1120px}
+  .top{display:flex;align-items:center;gap:10px;margin-bottom:18px;flex-wrap:wrap}
+  .top h2{margin:0;font-size:19px;font-weight:600}
+  .top .sub{color:var(--dim);font-size:11.5px;margin:0}
+  .top .spacer{flex:1}
+  .pill{font-size:11px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--dim);
+    display:inline-flex;align-items:center;gap:6px}
+  .pill .led{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+  .pill.ok{color:#a6f3b8;border-color:#2b4d35;background:#0f2418}.pill.ok .led{background:var(--ok);box-shadow:0 0 8px #3fb95088}
+  .pill.bad{color:#ffb3ae;border-color:#5c2a2a;background:#251214}.pill.bad .led{background:var(--danger)}
+
+  .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));align-content:start}
+  .grid.two{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+  .grid.three{grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr))}
+  .span2{grid-column:1/-1}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px 18px 16px}
+  .card-head{display:flex;align-items:center;gap:8px;margin-bottom:3px}
+  .card-head svg{color:#7d8b9c}
+  .card h3{margin:0;font-size:13px;font-weight:600}
+  .card .hint{margin:0 0 14px;color:var(--dim);font-size:11.5px}
+
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}
+  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:13px 14px}
+  .stat span{display:block;color:var(--dim);font-size:11px;margin-bottom:4px}
+  .stat b{display:block;font-size:22px;font-weight:600;letter-spacing:.3px;font-variant-numeric:tabular-nums}
+  .stat small{color:#65707f;font-size:10.5px}
+
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .row > input{flex:1 1 140px;min-width:0}
+  .row > .btn{flex:0 0 auto}
+  input.txt,select.txt{width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:#0b0f14;
+    color:var(--text);outline:none;font-size:12.5px}
+  input.txt:focus{border-color:var(--accent);box-shadow:0 0 0 3px #3b82f622}
+  .field-inline{display:grid;gap:8px;margin-bottom:10px}
+  .field-inline label{font-size:11px;color:var(--dim)}
+
+  .list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+  .item{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;
+    background:var(--panel2);transition:border-color .12s}
+  .item:hover{border-color:var(--line2)}
+  .item .main{flex:1;min-width:0}
+  .item .main b{display:block;font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .item .main span{color:var(--dim);font-size:11px}
+  .tag{font-size:10px;padding:2px 8px;border-radius:999px;border:1px solid var(--line2);color:var(--dim);white-space:nowrap}
+  .tag.ok{color:#a6f3b8;border-color:#2b4d35;background:#0f2418}
+  .tag.off{color:#ffb3ae;border-color:#5c2a2a;background:#251214}
+  .msg{font-size:11.5px;color:var(--dim);min-height:15px;margin:10px 0 0}
+  .msg.err{color:#ffb3ae}.msg.ok{color:#a6f3b8}
+  .switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 13px;
+    border:1px solid var(--line);border-radius:11px;background:var(--panel2);margin-bottom:9px}
+  .switch span{font-size:12.5px}
+  .switch small{display:block;color:var(--dim);font-size:10.8px;font-weight:400}
+  .toggle{position:relative;width:40px;height:23px;flex:0 0 auto}
+  .toggle input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+  .toggle i{position:absolute;inset:0;background:#2c3644;border-radius:999px;transition:.16s}
+  .toggle i::after{content:"";position:absolute;top:3px;right:3px;width:17px;height:17px;border-radius:50%;background:#8b949e;transition:.16s}
+  .toggle input:checked + i{background:var(--accent)}
+  .toggle input:checked + i::after{background:#fff;transform:translateX(-17px)}
+
+  .logo-box{width:86px;height:86px;border-radius:18px;border:1px solid var(--line);background:var(--panel2);
+    display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--dim);font-size:10px;flex:0 0 auto}
+  .logo-box img{width:100%;height:100%;object-fit:cover}
+  .file-label{display:inline-flex;align-items:center;gap:7px;padding:9px 14px;border-radius:10px;
+    border:1px dashed var(--line2);background:#0f151d;color:var(--text);font-size:12.5px;cursor:pointer}
+  .file-label:hover{border-color:var(--accent);color:#cfe3ff}
+  .empty{color:var(--dim);font-size:11.5px;padding:12px 2px}
+  .kv{display:grid;gap:7px;margin:0;font-size:12px}
+  .kv div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px dashed #1e2733}
+  .kv div:last-child{border-bottom:0}
+  .kv dt{color:var(--dim);font-size:11.5px;margin:0;flex:0 1 auto;line-height:1.35}
+  .kv dd{margin:0;font-size:11.8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:55%;flex:0 0 auto;font-variant-numeric:tabular-nums}
+  footer{margin-top:auto;padding-top:18px;color:#4f5a68;font-size:10.5px;display:flex;gap:8px;justify-content:space-between}
 </style>
 </head>
 <body>
-<header>
-  <h1>Memora Control</h1>
-  <span class="pill" id="verPill">…</span>
-  <span class="pill" id="serverPill">مش متصل</span>
-  <span style="flex:1"></span>
-  <button id="signOut" class="hidden">خروج</button>
-</header>
 
 <section id="login">
-  <h2>دخول المالك</h2>
-  <input id="loginServer" placeholder="عنوان السيرفر (http://127.0.0.1:3000)">
-  <input id="loginEmail" type="email" placeholder="الإيميل" autocomplete="username">
-  <input id="loginPass" type="password" placeholder="الباسورد" autocomplete="current-password">
-  <button id="loginBtn" class="primary" style="width:100%">دخول</button>
-  <p id="loginMsg" class="muted"></p>
+  <form class="login-card" id="loginForm">
+    <div class="login-head">
+      <img src="logo-default.png" alt="">
+      <div>
+        <h1>Memora Control</h1>
+        <p class="sub">لوحة تحكم السيرفر من اللابتوب — دخول المالك بس.</p>
+      </div>
+    </div>
+    <div class="field">
+      <label for="loginServer">عنوان السيرفر</label>
+      <input id="loginServer" dir="ltr" placeholder="http://127.0.0.1:3000">
+    </div>
+    <div class="field">
+      <label for="loginEmail">البريد الإلكتروني</label>
+      <input id="loginEmail" type="email" dir="ltr" autocomplete="username" placeholder="you@example.com">
+    </div>
+    <div class="field">
+      <label for="loginPass">الباسورد</label>
+      <input id="loginPass" type="password" dir="ltr" autocomplete="current-password" placeholder="••••••••">
+    </div>
+    <button class="btn primary block" id="loginBtn" type="submit">دخول</button>
+    <p class="msg" id="loginMsg"></p>
+  </form>
 </section>
 
-<main id="panel" class="hidden">
-  <section>
-    <h2>السيرفر</h2>
-    <p class="muted" id="serverInfo">…</p>
-    <div class="row">
-      <button id="updateBtn" class="primary">حدّث السيرفر</button>
-      <button id="restartBtn">إعادة تشغيل</button>
-      <button id="refreshBtn">تحديث الصفحة</button>
+<div class="shell hidden" id="shell">
+  <aside>
+    <div class="brand">
+      <img src="logo-default.png" alt="" id="brandLogo">
+      <b>Memora Control</b>
     </div>
-    <p id="serverMsg" class="muted"></p>
-  </section>
 
-  <section>
-    <h2>الحسابات</h2>
-    <ul id="usersList"></ul>
-  </section>
+    <button class="nav-item active" data-view="overview">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>
+      نظرة عامة
+    </button>
+    <button class="nav-item" data-view="people">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 20v-1.5a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4V20"/><circle cx="9" cy="7.5" r="3.5"/><path d="M22 20v-1.5a4 4 0 0 0-3-3.87"/><path d="M16.5 4.2a3.5 3.5 0 0 1 0 6.6"/></svg>
+      الحسابات
+    </button>
+    <button class="nav-item" data-view="invites">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/><path d="M13 5v14" stroke-dasharray="2 3"/></svg>
+      الإنفيتات
+    </button>
+    <button class="nav-item" data-view="brand">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.6" cy="8.6" r="1.7"/><path d="M4.5 17.5l4.7-4.7 3.1 3.1 3.1-3.6 4.1 4.2"/></svg>
+      اللوجو
+    </button>
+    <button class="nav-item" data-view="settings">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>
+      الإعدادات
+    </button>
+    <button class="nav-item" data-view="security">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v6c0 4.3-3.1 7.9-7.5 9-4.4-1.1-7.5-4.7-7.5-9V6z"/><path d="M9.4 12.2l1.8 1.8 3.5-3.7"/></svg>
+      الأمان
+    </button>
+    <button class="nav-item" data-view="tools">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5a4.2 4.2 0 0 0 5.3 5.3L11 20.6a2.9 2.9 0 0 1-4.1-4.1z"/><path d="M9 5.2A4.2 4.2 0 0 1 5.2 9"/></svg>
+      أدوات
+    </button>
 
-  <section>
-    <h2>الإنفيتات</h2>
-    <div class="row"><button id="newInvite" class="primary">إنفيت جديد</button></div>
-    <ul id="invitesList"></ul>
-    <p id="inviteMsg" class="muted"></p>
-  </section>
+    <div class="nav-spacer"></div>
+    <div class="who" id="whoBox">—</div>
+    <button class="nav-item" id="signOut">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8"/><path d="M17 15l4-3-4-3"/><path d="M21 12H9"/></svg>
+      خروج
+    </button>
+  </aside>
 
-  <section>
-    <h2>اللوجو</h2>
-    <div class="row">
-      <img id="logoPreview" class="logo-preview" alt="">
-      <input id="logoFile" type="file" accept="image/png,image/jpeg,image/webp" style="flex:1 1 160px">
-      <button id="logoReset" class="danger">الأصلي</button>
+  <main>
+    <div class="top">
+      <div>
+        <h2 id="viewTitle">نظرة عامة</h2>
+        <p class="sub" id="viewSub">حالة السيرفر والإصدارات</p>
+      </div>
+      <span class="spacer"></span>
+      <span class="pill" id="serverPill"><i class="led"></i><span id="serverPillText">…</span></span>
+      <button class="btn ghost sm" id="refreshBtn">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4.5V10h-5.4"/></svg>
+        تحديث
+      </button>
     </div>
-    <p id="logoMsg" class="muted"></p>
-  </section>
 
-  <section>
-    <h2>الدخول والبوت</h2>
-    <label class="muted"><input type="checkbox" id="allowSignup" style="width:auto"> اسمح بحسابات جديدة</label>
-    <label class="muted" style="display:block;margin:6px 0"><input type="checkbox" id="requireOtp" style="width:auto"> اطلب كود تحقق على تيليجرام</label>
-    <input id="botToken" type="password" placeholder="توكن بوت تيليجرام الجديد (اختياري)">
-    <div class="row">
-      <button id="saveSettings" class="primary">احفظ</button>
-      <button id="testBot">جرّب البوت</button>
+    <!-- overview -->
+    <div class="grid three view" id="view-overview">
+      <div class="span2">
+        <div class="stats">
+          <div class="stat"><span>حسابات</span><b id="statUsers">—</b><small>على السيرفر</small></div>
+          <div class="stat"><span>إنفيت شغال</span><b id="statInvites">—</b><small>جاهز للاستخدام</small></div>
+          <div class="stat"><span>عنوان محظور</span><b id="statBlocked">—</b><small>IP محجوب</small></div>
+          <div class="stat"><span>نسخة السيرفر</span><b id="statVersion">—</b><small id="statVersionNote">آخر نسخة منشورة</small></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+          <h3>السيرفر</h3>
+        </div>
+        <p class="hint" id="overviewInfo">…</p>
+        <div class="row">
+          <button class="btn primary" id="updateBtn">حدّث السيرفر</button>
+          <button class="btn" id="restartBtn">إعادة تشغيل</button>
+        </div>
+        <p class="msg" id="serverMsg"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          <h3>الإصدارات</h3>
+        </div>
+        <p class="hint" id="versionHint">…</p>
+        <dl class="kv">
+          <div><dt>نسخة السيرفر</dt><dd id="kvServer">—</dd></div>
+          <div><dt>أحدث نسخة</dt><dd id="kvLatest">—</dd></div>
+          <div><dt>نسخة اللوحة</dt><dd id="kvPanel">—</dd></div>
+        </dl>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" id="checkUpdateBtn">افحص التحديثات</button>
+        </div>
+        <p class="msg" id="versionMsg"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.8 18-3.7-7.5L3 9.8z"/></svg>
+          <h3>تيليجرام</h3>
+        </div>
+        <p class="hint" id="tgHint">…</p>
+        <dl class="kv">
+          <div><dt>التوكن</dt><dd id="kvBot">—</dd></div>
+          <div><dt>كود التحقق</dt><dd id="kvOtp">—</dd></div>
+        </dl>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" id="testBot3">ابعت رسالة تجربة</button>
+        </div>
+        <p class="msg" id="botMsg3"></p>
+      </div>
     </div>
-    <p id="settingsMsg" class="muted"></p>
-  </section>
 
-  <section>
-    <h2>العناوين المحظورة</h2>
-    <div class="row">
-      <input id="blockIp" placeholder="1.2.3.4">
-      <input id="blockMinutes" type="number" placeholder="دقايق (0 = دايم)">
-      <button id="blockBtn" class="danger">احظر</button>
-      <button id="unblockAll">امسح الكل</button>
+    <!-- people -->
+    <div class="grid two view hidden" id="view-people">
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 20v-1.5a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4V20"/><circle cx="9" cy="7.5" r="3.5"/></svg>
+          <h3>الحسابات على السيرفر</h3>
+        </div>
+        <p class="hint">مسح حساب بيشيل جلساته ومهامه معاه.</p>
+        <ul class="list" id="usersList"></ul>
+        <p class="msg" id="peopleMsg"></p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          <h3>إضافة حساب</h3>
+        </div>
+        <p class="hint">بيتعمل على السيرفر على طول. الباسورد ١٠ حروف على الأقل.</p>
+        <div class="field-inline">
+          <label for="newUserName">الاسم</label>
+          <input class="txt" id="newUserName" placeholder="الاسم">
+        </div>
+        <div class="field-inline">
+          <label for="newUserEmail">البريد الإلكتروني</label>
+          <input class="txt" id="newUserEmail" dir="ltr" placeholder="user@example.com">
+        </div>
+        <div class="field-inline">
+          <label for="newUserPass">الباسورد</label>
+          <input class="txt" id="newUserPass" dir="ltr" type="password" placeholder="••••••••">
+        </div>
+        <button class="btn primary block" id="addUserBtn">أضف الحساب</button>
+        <p class="msg" id="addUserMsg"></p>
+      </div>
     </div>
-    <ul id="blockedList"></ul>
-  </section>
-</main>
 
+    <!-- invites -->
+    <div class="grid two view hidden" id="view-invites">
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/></svg>
+          <h3>الإنفيتات</h3>
+        </div>
+        <p class="hint">الكود بيدخل واحد بس. لو مش هيستخدم، الغيه.</p>
+        <button class="btn primary" id="newInvite">إنفيت جديد</button>
+        <ul class="list" id="invitesList"></ul>
+        <p class="msg" id="inviteMsg"></p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg>
+          <h3>إزاي بيشتغل</h3>
+        </div>
+        <dl class="kv">
+          <div><dt>الكود</dt><dd dir="ltr">MRA-XXXX-XXXX</dd></div>
+          <div><dt>الاستخدام</dt><dd>مرة واحدة</dd></div>
+          <div><dt>الإلغاء</dt><dd>في أي وقت</dd></div>
+        </dl>
+        <p class="hint" style="margin:14px 0 0">ابعت الكود للي عايز تدخله. لو التسجيل المقفول، مفيش حد بيدخل غير بكود.</p>
+      </div>
+    </div>
+
+    <!-- brand -->
+    <div class="grid two view hidden" id="view-brand">
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.6" cy="8.6" r="1.7"/><path d="M4.5 17.5l4.7-4.7 3.1 3.1 3.1-3.6 4.1 4.2"/></svg>
+          <h3>لوجو التطبيق</h3>
+        </div>
+        <p class="hint">الصورة دي بتظهر جوه التطبيق على الموبايل واللابتوب.</p>
+        <div class="row">
+          <div class="logo-box" id="logoBox">مفيش</div>
+          <div style="flex:1 1 170px;min-width:0;display:grid;gap:8px;justify-items:start">
+            <input id="logoFile" type="file" accept="image/png,image/jpeg,image/webp" class="hidden">
+            <label class="file-label" for="logoFile">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+              اختار صورة PNG
+            </label>
+            <button class="btn danger sm" id="logoReset">رجّع اللوجو الأصلي</button>
+          </div>
+        </div>
+        <p class="msg" id="logoMsg"></p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
+          <h3>مقاسات مقترحة</h3>
+        </div>
+        <dl class="kv">
+          <div><dt>المقاس</dt><dd dir="ltr">512 × 512</dd></div>
+          <div><dt>الصيغة</dt><dd dir="ltr">PNG</dd></div>
+          <div><dt>الحد الأقصى</dt><dd dir="ltr">1 MB</dd></div>
+        </dl>
+        <p class="hint" style="margin:14px 0 0">اللوجو بيتحفظ على السيرفر، وبيوصل للتطبيق مع أول تحديث.</p>
+      </div>
+    </div>
+
+    <!-- settings -->
+    <div class="grid two view hidden" id="view-settings">
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-4"/><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/></svg>
+          <h3>الدخول</h3>
+        </div>
+        <p class="hint">الحسابات الجديدة وكود التحقق.</p>
+        <div class="switch">
+          <span>اسمح بحسابات جديدة<small>لو مقفول، الدخول بالإنفيت بس</small></span>
+          <label class="toggle"><input type="checkbox" id="allowSignup"><i></i></label>
+        </div>
+        <div class="switch">
+          <span>اطلب كود تحقق على تيليجرام<small>كود ٦ أرقام مع كل دخول</small></span>
+          <label class="toggle"><input type="checkbox" id="requireOtp"><i></i></label>
+        </div>
+        <button class="btn primary" id="saveSettings">احفظ</button>
+        <p class="msg" id="settingsMsg"></p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.8 18-3.7-7.5L3 9.8z"/></svg>
+          <h3>بوت تيليجرام</h3>
+        </div>
+        <p class="hint" id="botHint">التوكن بيتحفظ في السيرفر.</p>
+        <input class="txt" id="botToken" type="password" dir="ltr" placeholder="توكن جديد (اختياري)" style="margin-bottom:10px">
+        <div class="row">
+          <button class="btn primary" id="saveBot">احفظ التوكن</button>
+          <button class="btn" id="testBot">ابعت رسالة تجربة</button>
+        </div>
+        <p class="msg" id="botMsg"></p>
+      </div>
+    </div>
+
+    <!-- security -->
+    <div class="grid two view hidden" id="view-security">
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v6c0 4.3-3.1 7.9-7.5 9-4.4-1.1-7.5-4.7-7.5-9V6z"/></svg>
+          <h3>العناوين المحظورة</h3>
+        </div>
+        <p class="hint">احظر عنوان IP. دقايق = ٠ معناها حظر دايم.</p>
+        <div class="row" style="margin-bottom:6px">
+          <input class="txt" id="blockIp" dir="ltr" placeholder="1.2.3.4">
+          <input class="txt" id="blockMinutes" type="number" placeholder="دقايق" style="max-width:110px">
+          <button class="btn danger" id="blockBtn">احظر</button>
+          <button class="btn ghost" id="unblockAll">امسح الكل</button>
+        </div>
+        <ul class="list" id="blockedList"></ul>
+        <p class="msg" id="securityMsg"></p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          <h3>الحماية</h3>
+        </div>
+        <dl class="kv">
+          <div><dt>محاولات الدخول</dt><dd>محدودة تلقائي</dd></div>
+          <div><dt>كود التحقق</dt><dd>تيليجرام</dd></div>
+          <div><dt>التوكنات</dt><dd>متحفظة على السيرفر</dd></div>
+        </dl>
+        <p class="hint" style="margin:14px 0 0">الحظر بيتطبق على السيرفر على طول، وبينتهي لوحده لو حطيت دقايق.</p>
+      </div>
+    </div>
+
+    <!-- tools -->
+    <div class="grid two view hidden" id="view-tools">
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+          <h3>نسخة احتياطية</h3>
+        </div>
+        <p class="hint">تنزيل قاعدة البيانات كملف JSON على اللابتوب.</p>
+        <button class="btn" id="backupBtn">نزّل النسخة</button>
+        <p class="msg" id="backupMsg"></p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-7.5-4"/><path d="M3 12a9 9 0 0 1 9-9 9 9 0 0 1 7.5 4"/><path d="M3 20v-4h4"/><path d="M21 4v4h-4"/></svg>
+          <h3>مزامنة</h3>
+        </div>
+        <p class="hint">تزامن فوري مع جيت هاب والملفات.</p>
+        <button class="btn" id="syncBtn">زامن دلوقتي</button>
+        <p class="msg" id="syncMsg"></p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4.5V10h5.5"/></svg>
+          <h3>إعادة تشغيل</h3>
+        </div>
+        <p class="hint">بيقفل السيرفر ويرجع يشتغل لوحده.</p>
+        <button class="btn" id="restartBtn2">إعادة تشغيل السيرفر</button>
+        <p class="msg" id="restartMsg"></p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.8 18-3.7-7.5L3 9.8z"/></svg>
+          <h3>تجربة البوت</h3>
+        </div>
+        <p class="hint">بيبعت رسالة تجربة على تيليجرام للتأكد إن التوكن شغال.</p>
+        <button class="btn" id="testBot2">ابعت رسالة</button>
+        <p class="msg" id="botMsg2"></p>
+      </div>
+    </div>
+
+    <footer>
+      <span>Memora Control 1.0.0</span>
+      <span id="footerServer" dir="ltr">—</span>
+    </footer>
+  </main>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
-const state = { token: localStorage.getItem('mc_token') || '', server: localStorage.getItem('mc_server') || 'http://127.0.0.1:3000' };
+const S = {
+  token: localStorage.getItem('mc_token') || '',
+  server: localStorage.getItem('mc_server') || 'http://127.0.0.1:3000',
+  email: localStorage.getItem('mc_email') || '',
+  user: null
+};
+const titles = {
+  overview: ['نظرة عامة', 'حالة السيرفر والإصدارات'],
+  people: ['الحسابات', 'كل حساب على السيرفر'],
+  invites: ['الإنفيتات', 'أكواد الدخول'],
+  brand: ['اللوجو', 'صورة التطبيق'],
+  settings: ['الإعدادات', 'الدخول وتيليجرام'],
+  security: ['الأمان', 'الحظر والحماية'],
+  tools: ['أدوات', 'نسخ احتياطي وصيانة']
+};
 
-function say(el, text, cls) { const n = $(el); if (!n) return; n.textContent = text; n.className = 'muted ' + (cls || ''); }
+function say(id, text, cls) { const n = $(id); if (!n) return; n.textContent = text || ''; n.className = 'msg ' + (cls || ''); }
 
 async function api(path, options) {
   const opts = Object.assign({ headers: {} }, options || {});
   opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers);
-  if (state.token) opts.headers.Authorization = 'Bearer ' + state.token;
-  const res = await fetch(state.server.replace(/\/+$/, '') + path, opts);
+  if (S.token) opts.headers.Authorization = 'Bearer ' + S.token;
+  const res = await fetch(S.server.replace(/\/+$/, '') + path, opts);
   const text = await res.text();
   let data = {};
-  try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text.slice(0, 120) }; }
+  try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text.slice(0, 140) }; }
+  if ((res.status === 401 || res.status === 403) && S.token) { setLoggedOut('الجلسة انتهت. ادخل تاني.'); }
   if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
   return data;
 }
 
-function showPanel() {
+function setLoggedIn(user) {
+  S.user = user;
   $('login').classList.add('hidden');
-  $('panel').classList.remove('hidden');
-  $('signOut').classList.remove('hidden');
+  $('shell').classList.remove('hidden');
+  $('whoBox').textContent = (user && user.email) || '';
+  $('footerServer').textContent = S.server;
+  loadAll();
 }
 
-function showLogin() {
-  $('panel').classList.add('hidden');
+function setLoggedOut(message) {
+  S.token = '';
+  localStorage.removeItem('mc_token');
+  $('shell').classList.add('hidden');
   $('login').classList.remove('hidden');
-  $('signOut').classList.add('hidden');
+  $('loginMsg').textContent = message || '';
+  $('loginMsg').className = 'msg err';
+  if (S.email) $('loginEmail').value = S.email;
+  $('loginServer').value = S.server;
 }
+
+function showView(name) {
+  document.querySelectorAll('.view').forEach((v) => v.classList.add('hidden'));
+  const target = $('view-' + name);
+  if (target) target.classList.remove('hidden');
+  document.querySelectorAll('.nav-item[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+  const t = titles[name] || ['', ''];
+  $('viewTitle').textContent = t[0];
+  $('viewSub').textContent = t[1];
+}
+
+const viewLoaders = {
+  overview: () => loadAll(),
+  people: () => loadUsers(),
+  invites: () => loadInvites(),
+  brand: () => loadLogo(),
+  settings: () => loadSettings(),
+  security: () => loadBlocked(),
+  tools: () => loadSettings()
+};
+
+document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    showView(btn.dataset.view);
+    const load = viewLoaders[btn.dataset.view];
+    if (load) load();
+  });
+});
 
 async function loadAll() {
   try {
     const health = await api('/api/health');
-    $('serverPill').textContent = 'متصل';
-    $('serverPill').classList.add('ok');
-    $('verPill').textContent = 'v' + (health.version || '?');
-    $('serverInfo').textContent = 'السيرفر شغال، نسخة ' + (health.version || '?');
+    $('serverPill').className = 'pill ok';
+    $('serverPillText').textContent = 'متصل · v' + (health.version || '?');
+    $('overviewInfo').textContent = 'السيرفر شغال على ' + S.server + ' — نسخة ' + (health.version || '?') + '.';
+    $('versionHint').textContent = 'التحديث بينزّل أحدث نسخة منشورة على السيرفر.';
+    $('statVersion').textContent = 'v' + (health.version || '?');
+    $('kvServer').textContent = 'v' + (health.version || '?');
+    $('kvPanel').textContent = 'v1.0.0';
   } catch (err) {
-    $('serverPill').textContent = 'مش متصل';
-    $('serverPill').classList.remove('ok');
-    $('serverInfo').textContent = 'مش قادر أوصل للسيرفر: ' + err.message;
+    $('serverPill').className = 'pill bad';
+    $('serverPillText').textContent = 'مش متصل';
+    $('overviewInfo').textContent = 'مش قادر أوصل للسيرفر: ' + err.message;
+    $('statVersion').textContent = '—';
   }
-  loadUsers(); loadInvites(); loadBlocked(); loadSettings(); loadLogo();
+  await Promise.all([loadUsers(), loadInvites(), loadBlocked(), loadSettings()]);
+  loadLogo();
+  try {
+    const up = await api('/api/update/check');
+    const latest = up.latestVersion || up.version || '';
+    $('kvLatest').textContent = latest ? 'v' + latest : '—';
+    $('statVersionNote').textContent = latest ? 'أحدث نسخة v' + latest : 'آخر نسخة منشورة';
+  } catch (e) { $('kvLatest').textContent = '—'; }
 }
 
 async function loadUsers() {
+  const list = $('usersList');
   try {
     const data = await api('/api/admin/overview');
-    const list = $('usersList'); list.innerHTML = '';
-    (data.users || []).forEach((u) => {
+    const users = data.users || [];
+    list.innerHTML = '';
+    $('statUsers').textContent = String(users.length);
+    if (!users.length) { list.innerHTML = '<div class="empty">مفيش حسابات.</div>'; return; }
+    users.forEach((u) => {
       const li = document.createElement('li');
-      const name = document.createElement('span');
-      name.textContent = (u.username || '') + ' — ' + u.email + (u.role === 'admin' ? ' (مالك)' : '');
-      li.appendChild(name);
+      li.className = 'item';
+      const main = document.createElement('div');
+      main.className = 'main';
+      const b = document.createElement('b');
+      b.textContent = u.username || u.email;
+      const sp = document.createElement('span');
+      sp.textContent = u.email;
+      main.appendChild(b); main.appendChild(sp);
+      li.appendChild(main);
+      const tag = document.createElement('span');
+      tag.className = 'tag ' + (u.role === 'admin' ? 'ok' : '');
+      tag.textContent = u.role === 'admin' ? 'مالك' : 'مستخدم';
+      li.appendChild(tag);
       if (u.role !== 'admin') {
         const del = document.createElement('button');
-        del.className = 'danger'; del.textContent = 'امسح';
+        del.className = 'btn danger sm';
+        del.textContent = 'امسح';
         del.onclick = async () => {
-          if (!confirm('متأكد تمسح ' + u.email + '؟')) return;
-          try { await api('/api/admin/users/' + u.id, { method: 'DELETE' }); loadUsers(); }
-          catch (err) { alert(err.message); }
+          if (!confirm('متأكد تمسح حساب ' + u.email + '؟')) return;
+          try { await api('/api/admin/users/' + u.id, { method: 'DELETE' }); say('peopleMsg', 'اتمسح ' + u.email + '.', 'ok'); loadUsers(); }
+          catch (err) { say('peopleMsg', err.message, 'err'); }
         };
         li.appendChild(del);
       }
       list.appendChild(li);
     });
-  } catch (err) { say('serverMsg', err.message, 'err'); }
+  } catch (err) { say('peopleMsg', err.message, 'err'); }
 }
 
 async function loadInvites() {
+  const list = $('invitesList');
   try {
     const data = await api('/api/invites');
-    const list = $('invitesList'); list.innerHTML = '';
-    (data.invites || []).slice().reverse().forEach((inv) => {
+    const invites = (data.invites || []).slice().reverse();
+    list.innerHTML = '';
+    const live = invites.filter((i) => !i.usedBy && !i.revokedAt);
+    $('statInvites').textContent = String(live.length);
+    if (!invites.length) { list.innerHTML = '<div class="empty">مفيش إنفيتات لسه. دوس «إنفيت جديد».</div>'; return; }
+    invites.forEach((inv) => {
       const li = document.createElement('li');
-      const label = document.createElement('span');
-      label.textContent = inv.code + (inv.usedBy ? ' — اتستخدم' : inv.revokedAt ? ' — ملغي' : '');
-      li.appendChild(label);
+      li.className = 'item';
+      const main = document.createElement('div');
+      main.className = 'main';
+      const b = document.createElement('b');
+      b.textContent = inv.code;
+      b.dir = 'ltr';
+      const sp = document.createElement('span');
+      sp.textContent = inv.usedBy ? ('اتستخدم بواسطة ' + inv.usedBy) : inv.revokedAt ? 'ملغي' : 'شغال';
+      main.appendChild(b); main.appendChild(sp);
+      li.appendChild(main);
+      const st = document.createElement('span');
+      st.className = 'tag ' + (inv.usedBy || inv.revokedAt ? 'off' : 'ok');
+      st.textContent = inv.usedBy ? 'مستخدم' : inv.revokedAt ? 'ملغي' : 'متاح';
+      li.appendChild(st);
       if (!inv.usedBy && !inv.revokedAt) {
         const rev = document.createElement('button');
-        rev.className = 'danger'; rev.textContent = 'الغيه';
+        rev.className = 'btn danger sm';
+        rev.textContent = 'الغيه';
         rev.onclick = async () => {
-          try { await api('/api/invites/revoke', { method: 'POST', body: JSON.stringify({ code: inv.code }) }); loadInvites(); }
+          try { await api('/api/invites/revoke', { method: 'POST', body: JSON.stringify({ code: inv.code }) }); say('inviteMsg', 'اتلغى ' + inv.code + '.', 'ok'); loadInvites(); }
           catch (err) { say('inviteMsg', err.message, 'err'); }
         };
         li.appendChild(rev);
       }
       list.appendChild(li);
     });
-    if (!(data.invites || []).length) say('inviteMsg', 'مفيش إنفيتات لسه.');
-    else say('inviteMsg', '');
   } catch (err) { say('inviteMsg', err.message, 'err'); }
 }
 
 async function loadBlocked() {
+  const list = $('blockedList');
   try {
     const data = await api('/api/admin/blocked');
-    const list = $('blockedList'); list.innerHTML = '';
-    (data.blocked || []).forEach((b) => {
+    const blocked = data.blocked || [];
+    list.innerHTML = '';
+    $('statBlocked').textContent = String(blocked.length);
+    if (!blocked.length) { list.innerHTML = '<div class="empty">مفيش عناوين محظورة.</div>'; return; }
+    blocked.forEach((b) => {
       const li = document.createElement('li');
-      const when = b.permanent ? 'دايم' : new Date(b.expiresAt).toLocaleString('ar-EG');
-      li.innerHTML = '<span>' + b.ip + ' — ' + when + '</span>';
+      li.className = 'item';
+      const main = document.createElement('div');
+      main.className = 'main';
+      const t = document.createElement('b');
+      t.textContent = b.ip; t.dir = 'ltr';
+      const sp = document.createElement('span');
+      sp.textContent = b.permanent ? 'حظر دايم' : ('لحد ' + new Date(b.expiresAt).toLocaleString('ar-EG'));
+      main.appendChild(t); main.appendChild(sp);
+      li.appendChild(main);
       const un = document.createElement('button');
+      un.className = 'btn sm';
       un.textContent = 'فك';
-      un.onclick = async () => { try { await api('/api/admin/unblock', { method: 'POST', body: JSON.stringify({ ip: b.ip }) }); loadBlocked(); } catch (e) { alert(e.message); } };
+      un.onclick = async () => { try { await api('/api/admin/unblock', { method: 'POST', body: JSON.stringify({ ip: b.ip }) }); say('securityMsg', 'اتفك ' + b.ip + '.', 'ok'); loadBlocked(); } catch (e) { say('securityMsg', e.message, 'err'); } };
       li.appendChild(un);
       list.appendChild(li);
     });
-  } catch (err) { }
+  } catch (err) { say('securityMsg', err.message, 'err'); }
 }
 
 async function loadSettings() {
@@ -226,61 +705,141 @@ async function loadSettings() {
     const data = await api('/api/admin/overview');
     $('allowSignup').checked = Boolean(data.settings.ALLOW_SIGNUP);
     $('requireOtp').checked = Boolean(data.settings.REQUIRE_OTP);
+    const hasToken = Boolean(data.settings.TELEGRAM_BOT_TOKEN_SET);
+    $('botHint').textContent = hasToken ? 'في توكن متحفظ على السيرفر.' : 'مفيش توكن متحفظ.';
+    if ($('kvBot')) $('kvBot').textContent = hasToken ? 'متحفظ' : 'مش متحفظ';
+    if ($('kvOtp')) $('kvOtp').textContent = data.settings.REQUIRE_OTP ? 'مطلوب' : 'مش مطلوب';
+    if ($('tgHint')) $('tgHint').textContent = hasToken ? 'البوت متوصل. جرّب تبعت رسالة تتأكد.' : 'ضيف التوكن من الإعدادات الأول.';
   } catch (err) { }
 }
 
 function loadLogo() {
-  const img = $('logoPreview');
-  img.src = state.server.replace(/\/+$/, '') + '/api/branding/logo.png?t=' + Date.now();
-  img.onerror = () => { img.removeAttribute('src'); };
+  const box = $('logoBox');
+  const url = S.server.replace(/\/+$/, '') + '/api/branding/logo.png?t=' + Date.now();
+  const probe = new Image();
+  probe.onload = () => {
+    box.innerHTML = '';
+    const img = document.createElement('img');
+    img.src = url;
+    box.appendChild(img);
+    const brand = $('brandLogo');
+    if (brand) brand.src = url;
+  };
+  probe.onerror = () => {
+    box.innerHTML = '';
+    const img = document.createElement('img');
+    img.src = 'logo-default.png';
+    box.appendChild(img);
+  };
+  probe.src = url;
 }
 
-$('loginBtn').onclick = async () => {
-  const server = ($('loginServer').value || state.server || '').trim().replace(/\/+$/, '');
-  state.server = server;
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const server = ($('loginServer').value || '').trim().replace(/\/+$/, '');
+  const email = $('loginEmail').value.trim();
+  S.server = server; S.email = email;
   localStorage.setItem('mc_server', server);
+  localStorage.setItem('mc_email', email);
+  $('loginBtn').disabled = true;
   try {
-    const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ identifier: $('loginEmail').value.trim(), password: $('loginPass').value }) });
-    if (data.requiresOtp) { say('loginMsg', 'الحساب ده بيطلب كود تحقق. ادخل من الموبايل أو اقفل الكود من الإعدادات.', 'err'); return; }
-    if (!data.user || data.user.role !== 'admin') { say('loginMsg', 'الحساب ده مش المالك.', 'err'); return; }
-    state.token = data.token;
-    localStorage.setItem('mc_token', state.token);
+    const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ identifier: email, password: $('loginPass').value }) });
+    if (data.requiresOtp) throw new Error('الحساب ده بيطلب كود تحقق على تيليجرام.');
+    if (!data.user || data.user.role !== 'admin') throw new Error('الحساب ده مش المالك.');
+    S.token = data.token;
+    localStorage.setItem('mc_token', S.token);
+    $('loginPass').value = '';
     $('loginMsg').textContent = '';
-    showPanel(); loadAll();
+    setLoggedIn(data.user);
   } catch (err) {
-    say('loginMsg', err.message, 'err');
+    $('loginMsg').textContent = err.message;
+    $('loginMsg').className = 'msg err';
+  } finally {
+    $('loginBtn').disabled = false;
   }
-};
+});
 
-$('signOut').onclick = () => { state.token = ''; localStorage.removeItem('mc_token'); showLogin(); };
+$('signOut').onclick = () => setLoggedOut('');
 $('refreshBtn').onclick = () => loadAll();
-$('newInvite').onclick = async () => { try { const d = await api('/api/invites', { method: 'POST', body: '{}' }); say('inviteMsg', 'كود جديد: ' + d.invite.code, 'ok'); loadInvites(); } catch (err) { say('inviteMsg', err.message, 'err'); } };
+$('newInvite').onclick = async () => {
+  try { const d = await api('/api/invites', { method: 'POST', body: '{}' }); say('inviteMsg', 'كود جديد: ' + d.invite.code, 'ok'); loadInvites(); }
+  catch (err) { say('inviteMsg', err.message, 'err'); }
+};
+$('addUserBtn').onclick = async () => {
+  const username = $('newUserName').value.trim();
+  const email = $('newUserEmail').value.trim();
+  const password = $('newUserPass').value;
+  if (!username || !email || password.length < 10) return say('addUserMsg', 'الاسم والإيميل وباسورد ١٠ حروف على الأقل.', 'err');
+  try {
+    await api('/api/admin/users', { method: 'POST', body: JSON.stringify({ username, email, password }) });
+    $('newUserName').value = ''; $('newUserEmail').value = ''; $('newUserPass').value = '';
+    say('addUserMsg', 'اتضاف ' + email + '.', 'ok');
+    loadUsers();
+  } catch (err) { say('addUserMsg', err.message, 'err'); }
+};
 $('saveSettings').onclick = async () => {
   try {
-    const body = { ALLOW_SIGNUP: $('allowSignup').checked, REQUIRE_OTP: $('requireOtp').checked };
-    if ($('botToken').value.trim()) body.TELEGRAM_BOT_TOKEN = $('botToken').value.trim();
-    await api('/api/admin/settings', { method: 'POST', body: JSON.stringify(body) });
-    $('botToken').value = '';
-    say('settingsMsg', 'اتحفظ.', 'ok');
+    await api('/api/admin/settings', { method: 'POST', body: JSON.stringify({ ALLOW_SIGNUP: $('allowSignup').checked, REQUIRE_OTP: $('requireOtp').checked }) });
+    say('settingsMsg', 'اتحفظ على السيرفر.', 'ok');
   } catch (err) { say('settingsMsg', err.message, 'err'); }
 };
-$('testBot').onclick = async () => { try { await api('/api/admin/telegram-test', { method: 'POST', body: JSON.stringify({ message: 'اختبار من Memora Control' }) }); say('settingsMsg', 'اتبعت.', 'ok'); } catch (err) { say('settingsMsg', err.message, 'err'); } };
-$('blockBtn').onclick = async () => {
-  try { await api('/api/admin/block', { method: 'POST', body: JSON.stringify({ ip: $('blockIp').value.trim(), minutes: Number($('blockMinutes').value) || 0 }) }); $('blockIp').value = ''; $('blockMinutes').value = ''; loadBlocked(); } catch (err) { alert(err.message); }
+$('saveBot').onclick = async () => {
+  const token = $('botToken').value.trim();
+  if (!token) return say('botMsg', 'اكتب التوكن الأول.', 'err');
+  try { await api('/api/admin/settings', { method: 'POST', body: JSON.stringify({ TELEGRAM_BOT_TOKEN: token }) }); $('botToken').value = ''; say('botMsg', 'التوكن اتحفظ.', 'ok'); loadSettings(); }
+  catch (err) { say('botMsg', err.message, 'err'); }
 };
-$('unblockAll').onclick = async () => { if (!confirm('تفك حظر كل العناوين؟')) return; try { await api('/api/admin/unblock', { method: 'POST', body: JSON.stringify({ all: true }) }); loadBlocked(); } catch (err) { alert(err.message); } };
+async function sendTest(msgId) {
+  try { await api('/api/admin/telegram-test', { method: 'POST', body: JSON.stringify({ message: 'اختبار من Memora Control' }) }); say(msgId, 'الرسالة اتبعتت.', 'ok'); }
+  catch (err) { say(msgId, err.message, 'err'); }
+}
+$('testBot').onclick = () => sendTest('botMsg');
+$('testBot2').onclick = () => sendTest('botMsg2');
+$('testBot3').onclick = () => sendTest('botMsg3');
+$('blockBtn').onclick = async () => {
+  const ip = $('blockIp').value.trim();
+  if (!ip) return say('securityMsg', 'اكتب عنوان.', 'err');
+  try {
+    await api('/api/admin/block', { method: 'POST', body: JSON.stringify({ ip, minutes: Number($('blockMinutes').value) || 0 }) });
+    $('blockIp').value = ''; $('blockMinutes').value = '';
+    say('securityMsg', 'اتحظر ' + ip + '.', 'ok');
+    loadBlocked();
+  } catch (err) { say('securityMsg', err.message, 'err'); }
+};
+$('unblockAll').onclick = async () => {
+  if (!confirm('تفك حظر كل العناوين؟')) return;
+  try { await api('/api/admin/unblock', { method: 'POST', body: JSON.stringify({ all: true }) }); say('securityMsg', 'اتفك الكل.', 'ok'); loadBlocked(); }
+  catch (err) { say('securityMsg', err.message, 'err'); }
+};
 $('updateBtn').onclick = async () => {
   if (!confirm('أنزّل أحدث نسخة على السيرفر وأعيد تشغيله؟')) return;
-  try { await api('/api/update/apply', { method: 'POST', body: '{}' }); say('serverMsg', 'بيحدّث… السيرفر هيفصل ثانية ويرجع.', 'ok'); } catch (err) { say('serverMsg', err.message, 'err'); }
+  try { await api('/api/update/apply', { method: 'POST', body: '{}' }); say('serverMsg', 'بيحدّث… السيرفر هيفصل ثانية ويرجع.', 'ok'); }
+  catch (err) { say('serverMsg', err.message, 'err'); }
 };
-$('restartBtn').onclick = async () => {
+async function doRestart(msgId) {
   if (!confirm('إعادة تشغيل السيرفر؟')) return;
-  try { await api('/api/admin/restart', { method: 'POST', body: '{}' }); say('serverMsg', 'بيرستر…', 'ok'); } catch (err) { say('serverMsg', err.message, 'err'); }
+  try { await api('/api/admin/restart', { method: 'POST', body: '{}' }); say(msgId, 'بيرستر… هيرجع لوحده.', 'ok'); }
+  catch (err) { say(msgId, err.message, 'err'); }
+}
+$('restartBtn').onclick = () => doRestart('serverMsg');
+$('restartBtn2').onclick = () => doRestart('restartMsg');
+$('checkUpdateBtn').onclick = async () => {
+  try {
+    const d = await api('/api/update/check');
+    const latest = d.latestVersion || d.version || '?';
+    const current = d.currentVersion || '?';
+    $('kvLatest').textContent = 'v' + latest;
+    say('versionMsg', 'أحدث نسخة: v' + latest + ' — عندك v' + current, 'ok');
+  } catch (err) { say('versionMsg', err.message, 'err'); }
 };
-$('logoReset').onclick = async () => { try { await api('/api/branding/logo', { method: 'DELETE' }); loadLogo(); say('logoMsg', 'رجّعت الأصلي.', 'ok'); } catch (err) { say('logoMsg', err.message, 'err'); } };
-$('logoFile').onchange = async (e) => {
+$('logoReset').onclick = async () => {
+  try { await api('/api/branding/logo', { method: 'DELETE' }); loadLogo(); say('logoMsg', 'رجّعت اللوجو الأصلي.', 'ok'); }
+  catch (err) { say('logoMsg', err.message, 'err'); }
+};
+$('logoFile').onchange = (e) => {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
+  if (file.size > 1024 * 1024) return say('logoMsg', 'الصورة أكبر من ١ ميجا.', 'err');
   const reader = new FileReader();
   reader.onload = async () => {
     try { await api('/api/branding/logo', { method: 'POST', body: JSON.stringify({ image: reader.result }) }); loadLogo(); say('logoMsg', 'اللوجو اتغيّر.', 'ok'); }
@@ -288,9 +847,40 @@ $('logoFile').onchange = async (e) => {
   };
   reader.readAsDataURL(file);
 };
+$('backupBtn').onclick = async () => {
+  try {
+    const res = await fetch(S.server.replace(/\/+$/, '') + '/api/admin/export-db', { headers: { Authorization: 'Bearer ' + S.token } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'memora-db-' + new Date().toISOString().slice(0, 10) + '.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    say('backupMsg', 'النسخة اتنزّلت.', 'ok');
+  } catch (err) { say('backupMsg', err.message, 'err'); }
+};
+$('syncBtn').onclick = async () => {
+  try { await api('/api/admin/sync-now', { method: 'POST', body: '{}' }); say('syncMsg', 'اتزامن.', 'ok'); }
+  catch (err) { say('syncMsg', err.message, 'err'); }
+};
 
-$('loginServer').value = state.server;
-if (state.token) { showPanel(); loadAll(); } else { showLogin(); }
+// boot: keep the session so the owner does not retype the password
+$('loginServer').value = S.server;
+if (S.email) $('loginEmail').value = S.email;
+if (S.token) {
+  (async () => {
+    try {
+      const me = await api('/api/auth/me');
+      if (me && me.user && me.user.role === 'admin') { setLoggedIn(me.user); return; }
+      setLoggedOut('ادخل تاني.');
+    } catch (err) {
+      setLoggedOut('الجلسة انتهت. ادخل تاني.');
+    }
+  })();
+} else {
+  $('login').classList.remove('hidden');
+}
 </script>
 </body>
 </html>
