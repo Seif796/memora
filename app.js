@@ -313,7 +313,10 @@ function isNetworkError(err) {
 
 async function fetchWithTimeout(url, options, headers, attemptMs) {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), attemptMs) : null;
+    // A missing or nonsense budget must not turn into a zero-millisecond timer that aborts
+    // the request before it is even sent.
+    const budget = Number(attemptMs) > 0 ? Number(attemptMs) : 8000;
+    const timer = controller ? setTimeout(() => controller.abort(), budget) : null;
     try {
         return await fetch(url, { ...options, headers, signal: controller ? controller.signal : options.signal });
     } finally {
@@ -1076,9 +1079,14 @@ function showUpdateBanner(state) {
     updateBanner.classList.remove('hidden');
 }
 
-async function fetchWithTimeout(url, options, ms) {
+// Same idea as fetchWithTimeout above, for the plain GETs that carry their own headers.
+// It used to be called fetchWithTimeout too, which shadowed the one api() relies on: every
+// api() call then ran with no headers and a zero-millisecond abort, so the phone only ever
+// worked through the native fallback and a button could sit there doing nothing.
+async function fetchWithTimeoutMs(url, options, ms) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), ms || 8000);
+    const budget = Number(ms) > 0 ? Number(ms) : 8000;
+    const timer = setTimeout(() => controller.abort(), budget);
     try {
         return await fetch(url, Object.assign({}, options, { signal: controller.signal }));
     } finally {
@@ -1088,7 +1096,7 @@ async function fetchWithTimeout(url, options, ms) {
 
 async function fetchJson(path, ms) {
     const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
-    const res = await fetchWithTimeout(`${API_BASE}${path}`, { headers }, ms || 8000);
+    const res = await fetchWithTimeoutMs(`${API_BASE}${path}`, { headers }, ms || 8000);
     if (!res || !res.ok) return null;
     return res.json();
 }
@@ -1108,7 +1116,7 @@ const WEB_FILES = ['index.html', 'app.js', 'index.css'];
 const RAW_BASE = 'https://raw.githubusercontent.com/Seif796/memora';
 
 async function githubLatestApk() {
-    const res = await fetchWithTimeout(GITHUB_API, {
+    const res = await fetchWithTimeoutMs(GITHUB_API, {
         headers: { Accept: 'application/vnd.github+json' }
     }, 9000);
     if (!res || !res.ok) return { ok: false, best: null };
@@ -3154,11 +3162,59 @@ function deviceModalEls() {
     };
 }
 
+// Every answer on this card goes through here, so the card always says what happened
+// instead of looking dead.
+function deviceStatus(text, isError) {
+    const el = deviceModalEls();
+    if (!el.text) return;
+    el.text.textContent = text;
+    el.text.classList.toggle('error', Boolean(isError));
+}
+
+function deviceLock(on) {
+    const el = deviceModalEls();
+    if (el.itsme) el.itsme.disabled = Boolean(on);
+    if (el.deny) el.deny.disabled = Boolean(on);
+}
+
+// The server's own words when it gives them, otherwise something he can act on.
+function deviceErrorText(err) {
+    const raw = String((err && err.message) || '').trim();
+    const known = {
+        'Admin access required': 'الحساب اللي فاتح التطبيق مش المالك. سجّل دخول بحسابك الأساسي وجرّب تاني.',
+        'Unauthorized': 'الجلسة خلصت. سجّل دخول تاني وجرّب.',
+        'deviceId مطلوب': 'الطلب ده مش موجود خلاص. استنى لما اللابتوب يطلب الدخول تاني.'
+    };
+    if (known[raw]) return known[raw];
+    if (raw) return raw;
+    return 'حصلت مشكلة ومش عارف سببها. جرّب تاني.';
+}
+
+// A promise that can never leave the button waiting forever.
+function deviceDeadline(promise, ms) {
+    return new Promise((resolve, reject) => {
+        let done = false;
+        const timer = setTimeout(() => {
+            if (done) return;
+            done = true;
+            reject(new Error('السيرفر اتأخر في الرد. اتأكد إن السيرفر شغال وجرّب تاني.'));
+        }, ms);
+        promise.then(
+            (value) => { if (!done) { done = true; clearTimeout(timer); resolve(value); } },
+            (err) => { if (!done) { done = true; clearTimeout(timer); reject(err); } }
+        );
+    });
+}
+
 function showDeviceModal(device) {
     const el = deviceModalEls();
     if (!el.modal || deviceShowing === device.deviceId) return;
     deviceShowing = device.deviceId;
-    el.text.textContent = `«${device.name || 'لابتوب'}» عايز يدخل على Memora Control. لو ده إنت، دوس «أنا هو» واكتب بياناتك.`;
+    deviceBusy = false;
+    deviceLock(false);
+    el.user.value = '';
+    el.pass.value = '';
+    deviceStatus(`«${device.name || 'لابتوب'}» عايز يدخل على Memora Control. لو ده إنت، دوس «أنا هو» واكتب بياناتك.`, false);
     el.cred.classList.add('hidden');
     el.itsme.classList.remove('hidden');
     el.itsme.textContent = 'أنا هو';
@@ -3177,7 +3233,7 @@ async function pollPendingDevices() {
     if (!el.modal) return;
     if (!el.modal.classList.contains('hidden')) return;
     try {
-        const data = await api('/api/admin/devices', { timeout: 6000 });
+        const data = await deviceDeadline(api('/api/admin/devices'), 12000);
         const pending = (data && data.pending) || [];
         if (pending.length) showDeviceModal(pending[0]);
     } catch (err) {}
@@ -3185,36 +3241,62 @@ async function pollPendingDevices() {
 
 async function approveDevice() {
     const el = deviceModalEls();
+    if (!el.modal || deviceBusy) return;
     const username = (el.user.value || '').trim();
     const password = el.pass.value || '';
+    if (!deviceShowing) {
+        deviceStatus('الطلب ده مش موجود خلاص. استنى لما اللابتوب يطلب الدخول تاني.', true);
+        return;
+    }
     if (!username || !password) {
-        el.text.textContent = 'اكتب اسم المستخدم والباسورد.';
+        deviceStatus('اكتب اسم المستخدم والباسورد الأول.', true);
         return;
     }
     deviceBusy = true;
+    deviceLock(true);
+    deviceStatus('بندخّل اللابتوب…', false);
     try {
-        await api('/api/admin/devices/approve', { method: 'POST', body: JSON.stringify({ deviceId: deviceShowing, username, password }) });
+        const answer = await deviceDeadline(api('/api/admin/devices/approve', {
+            method: 'POST',
+            body: JSON.stringify({ deviceId: deviceShowing, username, password })
+        }), 15000);
+        if (answer && answer.ok === false) throw new Error(answer.error || '');
         el.pass.value = '';
-        el.text.textContent = 'تمام. اللابتوب دخل.';
+        deviceShowing = null;
+        deviceStatus('تم الدخول. اللابتوب دخل ميمورا.', false);
         setTimeout(hideDeviceModal, 1400);
     } catch (err) {
-        el.text.textContent = err.message || 'مش قادر أوافق.';
+        deviceStatus(deviceErrorText(err), true);
     } finally {
         deviceBusy = false;
+        deviceLock(false);
     }
 }
 
 async function denyDevice() {
     const el = deviceModalEls();
+    if (!el.modal || deviceBusy) return;
+    if (!deviceShowing) {
+        deviceStatus('الطلب ده مش موجود خلاص.', true);
+        return;
+    }
     deviceBusy = true;
+    deviceLock(true);
+    deviceStatus('بأرفض اللابتوب ده…', false);
     try {
-        await api('/api/admin/devices/deny', { method: 'POST', body: JSON.stringify({ deviceId: deviceShowing }) });
-        el.text.textContent = 'اللابتوب ده اترفض ومش هيدخل تاني.';
+        const answer = await deviceDeadline(api('/api/admin/devices/deny', {
+            method: 'POST',
+            body: JSON.stringify({ deviceId: deviceShowing })
+        }), 15000);
+        if (answer && answer.ok === false) throw new Error(answer.error || '');
+        deviceShowing = null;
+        deviceStatus('اللابتوب ده اترفض ومش هيدخل تاني.', false);
         setTimeout(hideDeviceModal, 1600);
     } catch (err) {
-        el.text.textContent = err.message || 'مش قادر أرفض.';
+        deviceStatus(deviceErrorText(err), true);
     } finally {
         deviceBusy = false;
+        deviceLock(false);
     }
 }
 
@@ -3222,10 +3304,12 @@ async function denyDevice() {
     const el = deviceModalEls();
     if (!el.modal) return;
     el.itsme.addEventListener('click', () => {
+        if (deviceBusy) return;
         if (el.cred.classList.contains('hidden')) {
             el.cred.classList.remove('hidden');
             el.itsme.textContent = 'ادخل';
-            el.user.focus();
+            deviceStatus('اكتب اسم المستخدم والباسورد اللي بتدخل بيهم على ميمورا.', false);
+            if (el.user) el.user.focus();
             return;
         }
         approveDevice();
