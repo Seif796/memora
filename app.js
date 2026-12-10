@@ -1290,8 +1290,24 @@ async function checkForUpdates(options) {
             const info = (await fetchJson('/api/update/check', 4000)) || {};
             serverLatest = String(info.latestVersion || '');
             serverNotes = String(info.notes || '');
-            serverBehind = Boolean(info.hasUpdate) && info.source !== 'apk';
         } catch (err) {}
+
+        // The server's own half is judged by what the server says it is running, not by
+        // /api/update/check's answer: that endpoint reports "no update" whenever the newest
+        // thing it found was an APK on the phone, which is how a 2.7.1 app sitting on a 2.6.16
+        // server was told "you are up to date" while the server files were many versions old.
+        let serverRunning = '';
+        try {
+            const health = (await fetchJson('/api/health', 4000)) || {};
+            serverRunning = normalizeVersion(health.version);
+        } catch (err) {}
+        const published = [normalizeVersion(serverLatest), latestApk ? normalizeVersion(latestApk.version) : '']
+            .filter(Boolean)
+            .sort((a, b) => (versionIsNewer(a, b) ? -1 : 1))[0] || '';
+        if (serverRunning && published) {
+            serverBehind = versionIsNewer(published, serverRunning);
+            if (serverBehind) serverLatest = published;
+        }
 
         // GitHub limits the app to 60 calls an hour per address, and when it refuses the
         // interface half used to vanish silently: the card said "you are up to date" while the
@@ -1317,7 +1333,8 @@ async function checkForUpdates(options) {
             serverBehind,
             latestVersion: latestApk ? latestApk.version : serverLatest,
             notes: latestApk ? String(latestApk.notes || serverNotes || '') : serverNotes,
-            source: latestApk ? latestApk.source : ''
+            source: latestApk ? latestApk.source : '',
+            serverVersion: serverRunning
         };
         const snooze = readSnooze();
         const snoozed = Boolean(snooze && latestApk && snooze.version === latestApk.version);
@@ -1412,7 +1429,8 @@ function renderUpdateDialog(state) {
     }
     updateAction = 'none';
     if (updateModalTitle) updateModalTitle.textContent = 'إنت على آخر إصدار';
-    setUpdateStatus(`التطبيق v${APP_VERSION} — مفيش تحديث جديد دلوقتي.`);
+    const running = String((state && state.serverVersion) || '').trim();
+    setUpdateStatus(`التطبيق v${APP_VERSION}${running ? ' والسيرفر v' + running : ''} — مفيش تحديث جديد دلوقتي.`);
     if (updateActionBtn) updateActionBtn.classList.add('hidden');
     if (updateCloseBtn) updateCloseBtn.textContent = 'إغلاق';
 }
@@ -1606,11 +1624,9 @@ async function waitForServerVersion(target) {
     const deadline = started + 90000;
     while (Date.now() < deadline) {
         await updatePause(1500);
-        const info = await fetchJson('/api/update/check', 5000).catch(() => null);
-        if (info) {
-            const current = normalizeVersion(info.currentVersion);
-            if (!target || (current && !versionIsNewer(target, current))) return true;
-        }
+        const health = await fetchJson('/api/health', 5000).catch(() => null);
+        const current = normalizeVersion(health && health.version);
+        if (current && (!target || !versionIsNewer(target, current))) return true;
         setProgress(4 + Math.min(0.9, (Date.now() - started) / 90000) * 42);
     }
     return false;
@@ -1755,10 +1771,22 @@ async function startOtaUpdate() {
 async function applyServerUpdate() {
     applyUpdateBtn.disabled = true;
     applyUpdateBtn.textContent = 'بيحدّث…';
+    const target = normalizeVersion((lastUpdateState && lastUpdateState.latestVersion) || '');
     try {
-        await api('/api/update/apply', { method: 'POST' });
-        updateNotes.textContent = 'السيرفر اتحدّث. بعمل تحميل…';
-        setTimeout(() => window.location.reload(), 2200);
+        try {
+            await api('/api/update/apply', { method: 'POST' });
+        } catch (err) {
+            // The server closes the line on purpose while it restarts.
+        }
+        updateNotes.textContent = 'السيرفر بيرجع على النسخة الجديدة…';
+        if (await waitForServerVersion(target)) {
+            updateNotes.textContent = `السيرفر بقى v${target || ''} خلاص. بعمل تحميل…`;
+            setTimeout(() => window.location.reload(), 1500);
+        } else {
+            updateNotes.textContent = 'السيرفر مارجعش بعد التحديث. اتأكد إن ميمورا شغالة على الموبايل، وبعدها اعمل تحميل للصفحة.';
+            applyUpdateBtn.disabled = false;
+            applyUpdateBtn.textContent = 'جرّب تاني';
+        }
     } catch (err) {
         applyUpdateBtn.disabled = false;
         applyUpdateBtn.textContent = 'حدّث دلوقتي';
