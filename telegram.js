@@ -430,6 +430,28 @@ async function handleBotCommands() {
             const chatId = String(msg.chat.id);
             if (!(await ensureAuthorizedChat(chatId))) continue;
 
+            // Typing the phrase he already says out loud must work the same as tapping the
+            // button. Silence here reads as a dead bot, so every answer is spoken.
+            const typed = String(msg.text || '').trim();
+            const wantsCode = /^\/?(paircode|pair|code)$/i.test(typed)
+                || /كود\s*الدخول|كود\s*دخول|هات\s*الكود|هات\s*كود/.test(typed);
+            if (wantsCode) {
+                const answer = pairCodeProvider ? await pairCodeProvider('').catch(() => null) : null;
+                if (answer && answer.ok) {
+                    await sendTelegramMessage(
+                        'كود دخول Memora Control: ' + answer.code +
+                        '\nصالح ٥ دقايق ومرة واحدة. اكتبه في شاشة الانتظار على اللابتوب.',
+                        chatId
+                    ).catch(() => {});
+                } else {
+                    await sendTelegramMessage(
+                        (answer && answer.error) || 'مفيش لابتوب طالب يدخل دلوقتي. على اللابتوب دوس «إنفيت» وأنا هبعتلك الزرار.',
+                        chatId
+                    ).catch(() => {});
+                }
+                continue;
+            }
+
             // A photo from the owner becomes the app's logo. Reversible with one tap.
             if (msg.photo && msg.photo.length) {
                 const ownerChat = typeof isOwnerChat === 'function' ? isOwnerChat(chatId) : String(readChatId()) === String(chatId);

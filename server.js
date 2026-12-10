@@ -1475,11 +1475,35 @@ function mergeDb(local, remote) {
     // Tapping the bot's button asks here: a live code is handed back as it is, and an expired
     // one is replaced with a fresh code for the same laptop.
     setPairCodeProvider(async (token) => {
-        const wanted = String(token || '');
-        if (!wanted) return { ok: false, error: 'الطلب ده مش موجود.' };
+        const wanted = String(token || '').trim();
         const data = db.readDb();
         const list = Array.isArray(data.pairCodes) ? data.pairCodes : [];
         const now = Date.now();
+        // No token means he typed the phrase: hand over the newest code that still works, and
+        // if there is none, make one for the laptop that is still waiting to be let in.
+        if (!wanted) {
+            const live = list.filter((c) => !c.usedMs && c.expiresMs > now).sort((a, b) => b.createdMs - a.createdMs);
+            if (live.length) return { ok: true, code: live[0].code };
+            const waiting = (data.devices || [])
+                .filter((d) => d.status === 'pending')
+                .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+            if (!waiting) {
+                return { ok: false, error: 'مفيش لابتوب طالب يدخل دلوقتي. على اللابتوب دوس «إنفيت» وأنا هبعتلك الزرار.' };
+            }
+            const freshCode = String(Math.floor(1000 + Math.random() * 9000));
+            data.pairCodes = list.filter((c) => c.createdMs > now - 3600000);
+            data.pairCodes.push({
+                code: freshCode,
+                deviceId: waiting.deviceId,
+                token: Math.random().toString(36).slice(2, 10),
+                createdMs: now,
+                expiresMs: now + 5 * 60 * 1000,
+                usedMs: 0
+            });
+            saveAndSync(data);
+            logEvent('pair-code-issue', null, waiting.deviceId);
+            return { ok: true, code: freshCode };
+        }
         const entry = list.find((c) => c.token === wanted);
         if (!entry) return { ok: false, error: 'الطلب ده مش موجود. اعمل «إنفيت» تاني من اللابتوب.' };
         if (!entry.usedMs && entry.expiresMs > now) return { ok: true, code: entry.code };
