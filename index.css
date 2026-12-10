@@ -1889,3 +1889,85 @@ body.light .update-btn.has-update {
 #pending-devices-msg { margin: 8px 2px 0; font-size: 13px; opacity: .75; min-height: 18px; }
 #pending-devices-msg.error { color: #ff6b6b; opacity: 1; }
 #pending-devices-list .empty { opacity: .6; font-size: 13px; padding: 6px 2px; }
+
+/* ---------- The little Seif in the corner of the header ----------
+   Same art as the desktop pet, drawn on a 40px grid and exported at 4x,
+   so he is shown at 80px on desktop and 40px on a phone: whole multiples
+   keep the pixels square. Decorative; the header keeps a strip free so he
+   never sits on top of the greeting or the buttons. */
+.header {
+    padding-right: 88px;
+}
+
+.header > .corner-mascot {
+    position: absolute;
+    top: -4px;
+    right: 0;
+    width: 80px;
+    height: 80px;
+    z-index: 2;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.corner-mascot::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    width: 44px;
+    height: 7px;
+    border-radius: 50%;
+    transform: translateX(-50%);
+    background: radial-gradient(closest-side, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0));
+    pointer-events: none;
+}
+
+.corner-mascot-img {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    transform-origin: 50% 100%;
+    animation: mascotBob 3.6s ease-in-out infinite;
+    pointer-events: none;
+}
+
+.corner-mascot.is-laughing .corner-mascot-img {
+    animation: mascotLaugh 0.4s ease-in-out infinite;
+}
+
+@keyframes mascotBob {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-2px); }
+}
+
+@keyframes mascotLaugh {
+    0%, 100% { transform: translateY(0) rotate(-2deg); }
+    50% { transform: translateY(-3px) rotate(2deg); }
+}
+
+@media (max-width: 600px) {
+    .header {
+        padding-right: 44px;
+    }
+    .header > .corner-mascot {
+        width: 40px;
+        height: 40px;
+        top: -2px;
+    }
+    .corner-mascot::after {
+        width: 24px;
+        height: 5px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .corner-mascot-img,
+    .corner-mascot.is-laughing .corner-mascot-img {
+        animation: none;
+    }
+}
