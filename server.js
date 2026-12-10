@@ -16,14 +16,6 @@ function normalizePhone(rawPhone) {
     if (digits.startsWith('00')) return digits.slice(2);
     return digits;
 }
-const {
-    initTelegramBot,
-    sendTelegramMessage,
-    sendDeviceApprovalRequest,
-    getReceiveSource,
-    githubUpdate
-} = require(path.join(__dirname, 'telegram.js'));
-
 // Load Secert/.env (or root .env) if present
 function loadEnv() {
     const secretEnv = path.join(__dirname, 'Secert', '.env');
@@ -73,6 +65,17 @@ function updateEnv(updates) {
 }
 
 loadEnv();
+
+// Only now require the Telegram side: it reads TELEGRAM_CHAT_ID the moment it loads, so
+// reading .env afterwards left a clean install with no chat id and every send a silent
+// no-op (his phone only worked because Secert/chat-id.txt was already there).
+const {
+    initTelegramBot,
+    sendTelegramMessage,
+    sendDeviceApprovalRequest,
+    getReceiveSource,
+    githubUpdate
+} = require(path.join(__dirname, 'telegram.js'));
 
 const PORT = Number(process.env.PORT) || 3000;
 // SECURITY: no default key. A public default lets anyone overwrite the database via /api/sync.
@@ -336,6 +339,50 @@ function findUserBoundToAddress(data, ip) {
     return (data.users || []).find(
         (u) => Array.isArray(u.boundIps) && u.boundIps.some((b) => b && b.ip === ip)
     ) || null;
+}
+
+// ---- what a device has to hold to sign itself in -------------------------
+// Being on the right network used to be enough for /api/auth/auto, so anyone on the same
+// Wi-Fi could ask for an owner token. Every account now carries a device token that is
+// handed out at sign-in and kept by the device that signed in; his own phone still goes
+// straight in, because the only client that can reach this server over loopback is a
+// process running on the phone itself.
+function deviceTokenFor(user) {
+    return user && user.deviceToken ? String(user.deviceToken) : '';
+}
+
+function ensureDeviceToken(user) {
+    if (!user) return '';
+    if (!user.deviceToken) user.deviceToken = crypto.randomBytes(24).toString('hex');
+    return String(user.deviceToken);
+}
+
+function sameSecret(given, expected) {
+    const left = Buffer.from(String(given || ''));
+    const right = Buffer.from(String(expected || ''));
+    if (!left.length || left.length !== right.length) return false;
+    return crypto.timingSafeEqual(left, right);
+}
+
+function sessionFromRequest(req, data) {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (!token) return null;
+    const session = (data.sessions || []).find((s) => s.token === token);
+    if (!session) return null;
+    const created = Date.parse(session.createdAt || '');
+    if (!Number.isFinite(created) || Date.now() - created > SESSION_MAX_AGE_MS) return null;
+    return session;
+}
+
+// The device token it was handed at sign-in, or a live session for the account that owns
+// this address. Network position on its own proves nothing.
+function deviceProofOk(req, body, data, user) {
+    const given = String(req.headers['x-device-token'] || (body && body.deviceToken) || '').trim();
+    const expected = deviceTokenFor(user);
+    if (given && expected && sameSecret(given, expected)) return true;
+    const session = sessionFromRequest(req, data);
+    return Boolean(session && String(session.userId) === String(user.id));
 }
 
 // /api/receive/* needs a logged-in user OR the shared sync key (for the laptop/USB scripts).
@@ -639,11 +686,81 @@ const blockedIps = new Map(); // ip -> block entry, mirrored into Secert/memora-
 // OTP brute-force limit: 5 wrong tries per phone, then the code is burned.
 const otpAttempts = new Map();
 
+// ---- who is calling -----------------------------------------------------
+// A forwarded header is only believed when it came from a proxy on this machine: the
+// Cloudflare tunnel and any local proxy connect over loopback. A device on the Wi-Fi
+// sending its own x-forwarded-for is ignored, and a forwarded value that names this
+// machine (loopback or one of its own addresses) is refused, so nobody can block
+// 127.0.0.1 and lock his own phone out of its own server.
+function cleanIp(raw) {
+    let value = String(raw || '').trim();
+    if (!value) return '';
+    value = value.replace(/^::ffff:/i, '');
+    if (value.startsWith('[')) {
+        const end = value.indexOf(']');
+        if (end > 0) value = value.slice(1, end);
+    }
+    if (/^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(value)) value = value.split(':')[0];
+    if (value === '::1') return '127.0.0.1';
+    return value;
+}
+
+function isLoopbackIp(ip) {
+    const value = String(ip || '').trim();
+    return value === '127.0.0.1' || value === '::1' || /^127\./.test(value);
+}
+
+function isIpLiteral(value) {
+    if (!value) return false;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(value)) {
+        return value.split('.').every((part) => Number(part) <= 255);
+    }
+    return value.includes(':') && /^[0-9a-f:]+$/i.test(value);
+}
+
+// The addresses this server itself owns, so a forwarded header can never claim to be one.
+let ownAddressCache = { at: 0, list: new Set() };
+function ownAddresses() {
+    if (Date.now() - ownAddressCache.at < 60000) return ownAddressCache.list;
+    const list = new Set();
+    try {
+        for (const entries of Object.values(os.networkInterfaces() || {})) {
+            for (const entry of entries || []) {
+                if (entry && entry.address) list.add(cleanIp(entry.address));
+            }
+        }
+    } catch {}
+    ownAddressCache = { at: Date.now(), list };
+    return list;
+}
+
+function forwardedClientIp(req) {
+    const candidates = [];
+    const cf = req.headers['cf-connecting-ip'];
+    if (cf) candidates.push(cf);
+    const xff = req.headers['x-forwarded-for'];
+    if (xff) {
+        const hops = String(xff).split(',').map((hop) => hop.trim()).filter(Boolean);
+        // The last hop is the one our own proxy appended; earlier ones come from the client.
+        if (hops.length) candidates.push(hops[hops.length - 1]);
+    }
+    for (const raw of candidates) {
+        const ip = cleanIp(raw);
+        if (!isIpLiteral(ip)) continue;
+        if (isLoopbackIp(ip)) continue;
+        if (ownAddresses().has(ip)) continue;
+        return ip;
+    }
+    return '';
+}
+
 function getClientIp(req) {
-    const fwd = req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || '';
-    const raw = fwd ? String(fwd).split(',')[0].trim() : String(req.socket?.remoteAddress || 'unknown');
-    const cleaned = raw.replace(/^::ffff:/, '');
-    return cleaned === '::1' ? '127.0.0.1' : cleaned;
+    const peer = cleanIp(req.socket?.remoteAddress || '');
+    if (isLoopbackIp(peer)) {
+        const forwarded = forwardedClientIp(req);
+        if (forwarded) return forwarded;
+    }
+    return peer || 'unknown';
 }
 
 // ---- blocked IPs -------------------------------------------------------
@@ -687,6 +804,12 @@ function loadBlockedIps(force) {
             pruned = true;
             continue;
         }
+        // A block left over from the old forwarded-header bug on this machine's own
+        // address would lock his phone out, so it is dropped instead of loaded.
+        if (isLoopbackIp(entry.ip) || ownAddresses().has(entry.ip)) {
+            pruned = true;
+            continue;
+        }
         blockedIps.set(entry.ip, entry);
     }
     if (pruned) saveBlockedIps();
@@ -705,6 +828,9 @@ function saveBlockedIps() {
 
 function blockIp(ip, { minutes = 0, reason = '', source = 'auto', permanent = false } = {}) {
     if (!ip || ip === 'unknown') return null;
+    // Blocking loopback or one of this machine's own addresses locks him out of his own
+    // server, so it is never allowed (the control panel gets "cannot be blocked").
+    if (isLoopbackIp(ip) || ownAddresses().has(ip)) return null;
     loadBlockedIps(false);
     const now = Date.now();
     const existing = blockedIps.get(ip);
@@ -1278,9 +1404,10 @@ function mergeDb(local, remote) {
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
             bindAddressToUser(data, newUser, clientIp);
+            const deviceToken = ensureDeviceToken(newUser);
             saveAndSync(data);
 
-            return sendJson(res, 201, { token, user: publicUser(newUser) });
+            return sendJson(res, 201, { token, user: publicUser(newUser), deviceToken });
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
         }
@@ -1296,6 +1423,21 @@ function mergeDb(local, remote) {
                 return sendJson(res, 401, { error: 'No account is bound to this address', bound: false });
             }
 
+            // His phone is the only client that reaches this server over loopback. Anything
+            // coming over the Wi-Fi or Tailscale has to hold the device token from its own
+            // sign-in, or a live session for this account.
+            if (!isLoopbackIp(clientIp)) {
+                let body = {};
+                try { body = await readBody(req); } catch { body = {}; }
+                if (!deviceProofOk(req, body, data, user)) {
+                    return sendJson(res, 401, {
+                        error: 'This device has not signed in on this account yet',
+                        bound: true,
+                        needsSignIn: true
+                    });
+                }
+            }
+
             const now = Date.now();
             data.sessions = (data.sessions || []).filter((s) => {
                 const created = Date.parse(s.createdAt || '');
@@ -1304,10 +1446,11 @@ function mergeDb(local, remote) {
 
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString(), via: 'ip' });
+            const deviceToken = ensureDeviceToken(user);
             db.writeDb(data);
             logEvent('login', user.id, `auto:${clientIp}`);
 
-            return sendJson(res, 200, { token, user: publicUser(user), bound: true, ip: clientIp });
+            return sendJson(res, 200, { token, user: publicUser(user), deviceToken, bound: true, ip: clientIp });
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
         }
@@ -1370,10 +1513,11 @@ function mergeDb(local, remote) {
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
             bindAddressToUser(data, user, clientIp);
+            const deviceToken = ensureDeviceToken(user);
             logEvent('login', user.id, identifier);
             saveAndSync(data);
 
-            return sendJson(res, 200, { token, user: publicUser(user) });
+            return sendJson(res, 200, { token, user: publicUser(user), deviceToken });
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
         }
@@ -1419,9 +1563,10 @@ function mergeDb(local, remote) {
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
             bindAddressToUser(data, user, clientIp);
+            const deviceToken = ensureDeviceToken(user);
             saveAndSync(data);
 
-            return sendJson(res, 200, { token, user: publicUser(user) });
+            return sendJson(res, 200, { token, user: publicUser(user), deviceToken });
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
         }

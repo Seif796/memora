@@ -168,23 +168,14 @@
     <div class="login-head">
       <img src="logo-default.png" alt="">
       <div>
-        <h1>دخول اللابتوب</h1>
-        <p class="sub" id="gateSub">لابتوب جديد عايز يدخل على Memora Control.</p>
+        <h1>بنستنى موافقة من الموبايل</h1>
+        <p class="sub" id="gateSub">اللابتوب ده عايز يدخل على Memora Control.</p>
       </div>
     </div>
-    <p class="msg" id="gateNotice" style="margin:0 0 14px">بعتنا إشعار على الموبايل. لو الإشعار مش عندك، اضغط «أنا هو» واكتب بيانات اللابتوب.</p>
-    <button class="btn primary block" id="itsMeBtn">أنا هو</button>
-    <form id="gateForm" class="hidden" style="margin-top:14px">
-      <div class="field">
-        <label for="gateEmail">إيميل اللابتوب</label>
-        <input id="gateEmail" type="email" dir="ltr" placeholder="laptop@example.com">
-      </div>
-      <div class="field">
-        <label for="gatePass">باسورد اللابتوب (١٠ حروف على الأقل)</label>
-        <input id="gatePass" type="password" dir="ltr" placeholder="••••••••">
-      </div>
-      <button class="btn primary block" id="gateBtn" type="submit">ادخل</button>
-    </form>
+    <div class="row" style="gap:10px;align-items:center;margin:4px 0 14px">
+      <span class="pill" id="gatePill"><i class="led"></i><span id="gateState">بنستنى…</span></span>
+    </div>
+    <p class="msg" id="gateNotice" style="margin:0">بعتنا للموبايل. افتح تطبيق ميمورا على الموبايل، دوس «أنا هو»، واكتب بياناتك هناك.</p>
     <p class="msg" id="gateMsg"></p>
     <p class="msg" id="gateServer" dir="ltr" style="margin-top:14px;font-size:10.5px;color:#4f5a68"></p>
   </div>
@@ -541,7 +532,7 @@
     </div>
 
     <footer>
-      <span>Memora Control 1.0.0</span>
+      <span id="appVersionLine">Memora Control</span>
       <span id="footerServer" dir="ltr">—</span>
     </footer>
   </main>
@@ -580,12 +571,25 @@ async function api(path, options) {
   return data;
 }
 
+async function setAppVersion() {
+  const line = $('appVersionLine');
+  if (!line) return;
+  try {
+    if (window.memoraDesktop && typeof window.memoraDesktop.appVersion === 'function') {
+      const v = await window.memoraDesktop.appVersion();
+      if (v) { line.textContent = 'Memora Control ' + v; return; }
+    }
+  } catch (err) {}
+  line.textContent = 'Memora Control';
+}
+
 function setLoggedIn(user) {
   S.user = user;
   $('login').classList.add('hidden');
   $('shell').classList.remove('hidden');
   $('whoBox').textContent = (user && user.email) || '';
   $('footerServer').textContent = S.server;
+  setAppVersion();
   loadAll();
 }
 
@@ -632,7 +636,7 @@ async function loadAll() {
   try {
     const health = await api('/api/health');
     $('serverPill').className = 'pill ok';
-    $('serverPillText').textContent = 'متصل · v' + (health.version || '?');
+    $('serverPillText').textContent = 'السيرفر · v' + (health.version || '?');
     $('overviewInfo').textContent = 'السيرفر شغال على ' + S.server + ' — نسخة ' + (health.version || '?') + '.';
     $('versionHint').textContent = 'التحديث بينزّل أحدث نسخة منشورة على السيرفر.';
     $('statVersion').textContent = 'v' + (health.version || '?');
@@ -969,7 +973,9 @@ async function sendChat() {
   renderChat();
 }
 
-// A laptop asks to get in. His phone gets the notice; the laptop shows "أنا هو".
+// A laptop asks to get in. His phone decides; this window just waits.
+let waitTimer = null;
+
 function deviceId() {
   let id = localStorage.getItem('mc_device');
   if (!id) {
@@ -986,16 +992,21 @@ function deviceName() {
   return 'لابتوب';
 }
 
-function showGate(notice) {
+function setGateState(text, kind) {
+  $('gateState').textContent = text;
+  $('gatePill').className = 'pill ' + (kind || '');
+}
+
+function showGate() {
   $('login').classList.add('hidden');
   $('shell').classList.add('hidden');
   $('locked').classList.add('hidden');
   $('gate').classList.remove('hidden');
   $('gateServer').textContent = S.server;
-  if (notice) { $('gateNotice').textContent = notice; }
 }
 
 function showLocked(message) {
+  if (waitTimer) { clearInterval(waitTimer); waitTimer = null; }
   $('login').classList.add('hidden');
   $('shell').classList.add('hidden');
   $('gate').classList.add('hidden');
@@ -1003,7 +1014,36 @@ function showLocked(message) {
   if (message) $('lockedMsg').textContent = message;
 }
 
+async function pollApproval() {
+  try {
+    const res = await fetch(S.server.replace(/\/+$/, '') + '/api/device/await?deviceId=' + encodeURIComponent(deviceId()));
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 403) { showLocked(data.error || ''); return; }
+    if (!res.ok) return;
+    if (data.status === 'approved' && data.token) {
+      if (waitTimer) { clearInterval(waitTimer); waitTimer = null; }
+      S.token = data.token;
+      localStorage.setItem('mc_token', S.token);
+      if (data.user && data.user.email) { S.email = data.user.email; localStorage.setItem('mc_email', S.email); }
+      setGateState('اتوافق عليه', 'ok');
+      $('gate').classList.add('hidden');
+      setLoggedIn(data.user || { email: '', role: 'admin' });
+      return;
+    }
+    if (data.status === 'approved' && data.claimed) {
+      // Already collected once: this laptop needs a fresh approval.
+      setGateState('محتاج موافقة جديدة', 'bad');
+      return;
+    }
+    if (data.status === 'denied') { showLocked('الموبايل رفض اللابتوب ده.'); return; }
+  } catch (err) {
+    setGateState('مش قادر أوصل للسيرفر', 'bad');
+  }
+}
+
 async function registerDevice() {
+  showGate();
+  setGateState('بنستنى…', '');
   try {
     const res = await fetch(S.server.replace(/\/+$/, '') + '/api/device/register', {
       method: 'POST',
@@ -1012,46 +1052,13 @@ async function registerDevice() {
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 403) { showLocked(data.error || ''); return; }
-    if (!res.ok) { showGate('مش قادر أوصل للسيرفر: ' + (data.error || res.status)); return; }
-    showGate(data.known ? 'اللابتوب ده متسجل قبل كده. اكتب بياناته وادخل.' : null);
+    if (!res.ok) { setGateState('مش قادر أوصل للسيرفر', 'bad'); return; }
+    if (data.status === 'approved') { pollApproval(); }
   } catch (err) {
-    showGate('مش قادر أوصل للسيرفر: ' + err.message);
+    setGateState('مش قادر أوصل للسيرفر', 'bad');
   }
+  if (!waitTimer) waitTimer = setInterval(pollApproval, 2000);
 }
-
-$('itsMeBtn').onclick = () => {
-  $('gateForm').classList.remove('hidden');
-  $('gateEmail').focus();
-};
-
-$('gateForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const email = $('gateEmail').value.trim();
-  const password = $('gatePass').value;
-  $('gateBtn').disabled = true;
-  try {
-    const res = await fetch(S.server.replace(/\/+$/, '') + '/api/device/enter', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deviceId: deviceId(), deviceName: deviceName(), email, password })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 403 && data.blocked) { showLocked(data.error || ''); return; }
-    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-    localStorage.setItem('mc_email', email);
-    S.email = email;
-    S.token = data.token;
-    localStorage.setItem('mc_token', S.token);
-    $('gatePass').value = '';
-    $('gate').classList.add('hidden');
-    setLoggedIn(data.user);
-  } catch (err) {
-    $('gateMsg').textContent = err.message;
-    $('gateMsg').className = 'msg err';
-  } finally {
-    $('gateBtn').disabled = false;
-  }
-});
 
 // boot: keep the session so the owner does not retype the password
 $('loginServer').value = S.server;

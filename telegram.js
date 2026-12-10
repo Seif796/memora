@@ -55,7 +55,31 @@ function brandingStamp() {
 }
 const GH_REPO = 'Seif796/memora';
 
-let cachedChatId = process.env.TELEGRAM_CHAT_ID || (fs.existsSync(CHAT_ID_FILE) ? fs.readFileSync(CHAT_ID_FILE, 'utf8').trim() : '');
+// TELEGRAM_CHAT_ID can arrive after this file loads (server.js reads Secert/.env), so the
+// chat id is looked up when it is needed instead of once at require time. Reading it too
+// early left a clean install with no chat at all: every send was a silent no-op.
+let cachedChatId = '';
+function readChatId() {
+    if (cachedChatId) return cachedChatId;
+    const fromEnv = String(process.env.TELEGRAM_CHAT_ID || '').trim();
+    if (fromEnv) {
+        cachedChatId = fromEnv;
+        // Keep Secert/chat-id.txt in step with .env, so the bot and the panel agree on
+        // which chat is his. An install that already has the file keeps working either way.
+        try {
+            const onDisk = fs.existsSync(CHAT_ID_FILE) ? fs.readFileSync(CHAT_ID_FILE, 'utf8').trim() : '';
+            if (onDisk !== cachedChatId) {
+                fs.mkdirSync(path.dirname(CHAT_ID_FILE), { recursive: true });
+                fs.writeFileSync(CHAT_ID_FILE, cachedChatId, 'utf8');
+            }
+        } catch {}
+        return cachedChatId;
+    }
+    try {
+        cachedChatId = fs.readFileSync(CHAT_ID_FILE, 'utf8').trim();
+    } catch {}
+    return cachedChatId;
+}
 let lastUpdateOffset = 0;
 let isPolling = false;
 let botInitialized = false;
@@ -105,19 +129,19 @@ async function tgRequest(method, payload, timeoutMs = 8000) {
 }
 
 async function resolveChatId() {
-    return cachedChatId;
+    return readChatId();
 }
 
 async function ensureAuthorizedChat(chatId) {
     const id = String(chatId || '').trim();
-    if (!cachedChatId) {
+    if (!readChatId()) {
         await sendTelegramMessage(
             `TELEGRAM_CHAT_ID is not set.\nYour Chat ID is: ${id}\nAdd TELEGRAM_CHAT_ID=${id} to Secert/.env to authorize this chat.`,
             id
         );
         return false;
     }
-    if (cachedChatId !== id) {
+    if (readChatId() !== id) {
         await sendTelegramMessage('Unauthorized.', id);
         return false;
     }
@@ -385,7 +409,7 @@ async function handleBotCommands() {
 
             // A photo from the owner becomes the app's logo. Reversible with one tap.
             if (msg.photo && msg.photo.length) {
-                const ownerChat = typeof isOwnerChat === 'function' ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+                const ownerChat = typeof isOwnerChat === 'function' ? isOwnerChat(chatId) : String(readChatId()) === String(chatId);
                 if (!ownerChat) {
                     await sendTelegramMessage('الصور للمالك بس.', chatId);
                     continue;
@@ -415,7 +439,7 @@ async function handleBotCommands() {
             if (msg.document && msg.document.file_id) {
                 const safeName = path.basename(msg.document.file_name || `file_${Date.now()}`);
                 const isApk = /\.apk$/i.test(safeName);
-                const ownerChat = typeof isOwnerChat === 'function' ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+                const ownerChat = typeof isOwnerChat === 'function' ? isOwnerChat(chatId) : String(readChatId()) === String(chatId);
                 try {
                     const fileInfo = await tgRequest('getFile', { file_id: msg.document.file_id });
                     if (fileInfo && fileInfo.ok && fileInfo.result && fileInfo.result.file_path) {
@@ -661,7 +685,7 @@ async function runTextCommand(rawText, chatId) {
     const cmd = parts[0].toLowerCase();
     const arg = rawText.slice(parts[0].length).trim();
     const store = db.readDb();
-    const ownChat = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+    const ownChat = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(readChatId()) === String(chatId);
     const OWNER_ONLY = ["/admin", "/backup", "/update", "/restart", "/receive", "/recive", "/check", "/adminre", "/link", "/people", "/remove", "/addall", "/publish", "/block", "/blocked", "/blocks", "/unblock", "/unbind"];
     if (!ownChat && OWNER_ONLY.indexOf(cmd) > -1) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
 
@@ -734,7 +758,7 @@ async function runTextCommand(rawText, chatId) {
             chatId
         );
     } else if (cmd === '/admin') {
-        if (!cachedChatId || cachedChatId !== chatId) {
+        if (!readChatId() || readChatId() !== chatId) {
             await sendTelegramMessage('Unauthorized.', chatId);
             return;
         }
@@ -983,7 +1007,7 @@ async function runTextCommand(rawText, chatId) {
         if (!ownChat) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
         await uploadUpdateFromGithub(chatId);
     } else if (cmd === "/publish") {
-        const own = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+        const own = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(readChatId()) === String(chatId);
         if (!own) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
         const pf = require("fs"), pc = require("child_process"), sc = process.env.HOME + "/memora-publish.js";
         if (!pf.existsSync(sc)) return await sendTelegramMessage("مفيش ملف النشر لسه.", chatId);
@@ -1004,13 +1028,13 @@ async function runTextCommand(rawText, chatId) {
         db.writeDb(store);
         await sendTelegramMessage("تمام، تذكيرات " + em + " هتوصله على الشات " + cid + ".", chatId);
         } else if (cmd === "/backups") {
-        const o3 = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+        const o3 = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(readChatId()) === String(chatId);
         if (!o3) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
         const fs3 = require("fs"), p3 = require("path"), d3 = p3.join(__dirname, "Backups");
         const l3 = fs3.existsSync(d3) ? fs3.readdirSync(d3).filter((f) => f.indexOf("memora-db-") === 0).sort().reverse() : [];
         await sendTelegramMessage(l3.length ? "النسخ الاحتياطية:\n" + l3.join("\n") + "\n\nللرجوع: /restore " + l3[0] : "مفيش نسخ لسه.", chatId);
     } else if (cmd === "/restore") {
-        const o3 = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+        const o3 = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(readChatId()) === String(chatId);
         if (!o3) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
         const fs4 = require("fs"), p4 = require("path"), d4 = p4.join(__dirname, "Backups");
         const n4 = arg.trim().replace(/[^0-9a-zA-Z._-]/g, ""), f4 = p4.join(d4, n4);
@@ -1018,7 +1042,7 @@ async function runTextCommand(rawText, chatId) {
         fs4.copyFileSync(f4, p4.join(__dirname, "Secert", "memora-db.json"));
         await sendTelegramMessage("رجعت للنسخة " + n4 + ".", chatId);
     } else if (cmd === "/log") {
-        const o3 = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(cachedChatId) === String(chatId);
+        const o3 = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(readChatId()) === String(chatId);
         if (!o3) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
         const fs5 = require("fs"), p5 = require("path");
         let a5 = [];
@@ -1027,7 +1051,7 @@ async function runTextCommand(rawText, chatId) {
         const t5 = a5.slice(-15).reverse().map((e) => String(e.ts || "").slice(5, 16).replace("T", " ") + "  " + e.kind + "  " + (e.detail || ""));
         await sendTelegramMessage(t5.join("\n").slice(0, 3800), chatId);
         } else if (cmd === "/addall") {
-    if (typeof isOwnerChat === "function" ? !isOwnerChat(chatId) : String(cachedChatId) !== String(chatId)) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
+    if (typeof isOwnerChat === "function" ? !isOwnerChat(chatId) : String(readChatId()) !== String(chatId)) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
     const U = "الطريقة: /addall المهمة @ 21:30";
     let t = arg, w2 = "", due = null, dt = "";
     const ai = arg.lastIndexOf("@");
@@ -1254,5 +1278,7 @@ module.exports = {
     sendTelegramMessage,
     sendDeviceApprovalRequest,
     getDeviceApprovalStatus,
-    getReceiveSource
+    getReceiveSource,
+    saveChatId,
+    readChatId
 };

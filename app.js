@@ -1,4 +1,5 @@
 const TOKEN_KEY = 'memora_auth_token';
+const DEVICE_TOKEN_KEY = 'memora_device_token';
 const API_URL_KEY = 'memora_api_url';
 const BACKUP_URL_KEY = 'memora_backup_url';
 
@@ -495,11 +496,25 @@ function guestApi(path, options = {}) {
     return {};
 }
 
+// The token this device was handed when it signed in. The server asks for it before it
+// signs a device in on a bound address, so being on the same Wi-Fi is not enough.
+function readDeviceToken() {
+    try { return String(localStorage.getItem(DEVICE_TOKEN_KEY) || ''); } catch (e) { return ''; }
+}
+function rememberDeviceToken(data) {
+    if (!data || !data.deviceToken) return;
+    try { localStorage.setItem(DEVICE_TOKEN_KEY, String(data.deviceToken)); } catch (e) {}
+}
+
 async function api(path, options = {}) {
     if (guestMode) return guestApi(path, options);
     const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
     if (authToken) {
         headers.Authorization = `Bearer ${authToken}`;
+    }
+    const deviceToken = readDeviceToken();
+    if (deviceToken) {
+        headers['x-device-token'] = deviceToken;
     }
 
     const isFileProtocol = window.location.protocol === 'file:';
@@ -1994,6 +2009,7 @@ authForm.addEventListener('submit', async (e) => {
 
         authToken = data.token;
         localStorage.setItem(TOKEN_KEY, authToken);
+        rememberDeviceToken(data);
         markSignedIn();
         authForm.reset();
 
@@ -2032,6 +2048,7 @@ otpForm.addEventListener('submit', async (e) => {
 
         authToken = data.token;
         localStorage.setItem(TOKEN_KEY, authToken);
+        rememberDeviceToken(data);
         markSignedIn();
         authForm.reset();
         otpForm.reset();
@@ -3081,6 +3098,7 @@ async function init() {
             if (auto && auto.token) {
                 authToken = auto.token;
                 localStorage.setItem(TOKEN_KEY, authToken);
+                rememberDeviceToken(auto);
                 await loadTasks();
                 showAppView(auto.user);
                 updateNotificationUI();
