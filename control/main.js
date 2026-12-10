@@ -127,8 +127,9 @@ function desktopAssetNames(version) {
     return [desktopAssetName(version), `MemoraControl-${version}.exe`];
 }
 
+// The control panel keeps its own release line, apart from the phone app's version tags.
 function desktopAssetUrl(version, name) {
-    return `https://github.com/${REPO}/releases/download/v${version}/${name || desktopAssetName(version)}`;
+    return `https://github.com/${REPO}/releases/download/control-v${version}/${name || desktopAssetName(version)}`;
 }
 
 async function assetExists(version) {
