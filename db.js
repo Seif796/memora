@@ -5,7 +5,7 @@ const SECRET_DIR = path.join(__dirname, 'Secert');
 const DB_PATH = path.join(SECRET_DIR, 'memora-db.json');
 
 function emptyDb() {
-    return { users: [], otps: [], sessions: [], tasks: [], blockedIps: [] };
+    return { users: [], otps: [], sessions: [], tasks: [], blockedIps: [], devices: [], blockedDevices: [] };
 }
 
 function readDb() {
@@ -20,7 +20,10 @@ function readDb() {
             sessions: parsed.sessions || [],
             tasks: parsed.tasks || [],
             // Blocked IPs live here so the list survives a restart.
-            blockedIps: Array.isArray(parsed.blockedIps) ? parsed.blockedIps : []
+            blockedIps: Array.isArray(parsed.blockedIps) ? parsed.blockedIps : [],
+            // Laptops he let in, and the ones he refused for good.
+            devices: Array.isArray(parsed.devices) ? parsed.devices : [],
+            blockedDevices: Array.isArray(parsed.blockedDevices) ? parsed.blockedDevices : []
         };
     } catch {
         return emptyDb();
@@ -32,7 +35,9 @@ function writeDb(data) {
         users: data.users || [],
         otps: data.otps || [],
         sessions: data.sessions || [],
-        tasks: data.tasks || []
+        tasks: data.tasks || [],
+        devices: Array.isArray(data.devices) ? data.devices : [],
+        blockedDevices: Array.isArray(data.blockedDevices) ? data.blockedDevices : []
     };
 
     // Any caller that does not touch blockedIps must not wipe it.

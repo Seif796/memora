@@ -19,7 +19,7 @@
   svg{flex:0 0 auto}
 
   /* login */
-  #login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
+  #login,#gate,#locked{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
     background:radial-gradient(900px 480px at 50% -10%,#132033 0%,var(--bg) 70%)}
   .login-card{width:390px;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:28px;
     box-shadow:0 24px 60px #00000055}
@@ -163,6 +163,46 @@
   </form>
 </section>
 
+<section id="gate" class="hidden">
+  <div class="login-card">
+    <div class="login-head">
+      <img src="logo-default.png" alt="">
+      <div>
+        <h1>دخول اللابتوب</h1>
+        <p class="sub" id="gateSub">لابتوب جديد عايز يدخل على Memora Control.</p>
+      </div>
+    </div>
+    <p class="msg" id="gateNotice" style="margin:0 0 14px">بعتنا إشعار على الموبايل. لو الإشعار مش عندك، اضغط «أنا هو» واكتب بيانات اللابتوب.</p>
+    <button class="btn primary block" id="itsMeBtn">أنا هو</button>
+    <form id="gateForm" class="hidden" style="margin-top:14px">
+      <div class="field">
+        <label for="gateEmail">إيميل اللابتوب</label>
+        <input id="gateEmail" type="email" dir="ltr" placeholder="laptop@example.com">
+      </div>
+      <div class="field">
+        <label for="gatePass">باسورد اللابتوب (١٠ حروف على الأقل)</label>
+        <input id="gatePass" type="password" dir="ltr" placeholder="••••••••">
+      </div>
+      <button class="btn primary block" id="gateBtn" type="submit">ادخل</button>
+    </form>
+    <p class="msg" id="gateMsg"></p>
+    <p class="msg" id="gateServer" dir="ltr" style="margin-top:14px;font-size:10.5px;color:#4f5a68"></p>
+  </div>
+</section>
+
+<section id="locked" class="hidden">
+  <div class="login-card">
+    <div class="login-head">
+      <img src="logo-default.png" alt="">
+      <div>
+        <h1>الجهاز مرفوض</h1>
+        <p class="sub">اللابتوب ده اترفض، ومش هيدخل تاني.</p>
+      </div>
+    </div>
+    <p class="msg err" id="lockedMsg">لو ده غلط، افتح الباب من السيرفر.</p>
+  </div>
+</section>
+
 <div class="shell hidden" id="shell">
   <aside>
     <div class="brand">
@@ -193,6 +233,10 @@
     <button class="nav-item" data-view="security">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v6c0 4.3-3.1 7.9-7.5 9-4.4-1.1-7.5-4.7-7.5-9V6z"/><path d="M9.4 12.2l1.8 1.8 3.5-3.7"/></svg>
       الأمان
+    </button>
+    <button class="nav-item" data-view="assistant">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H8l-5 3 1.6-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg>
+      المساعد
     </button>
     <button class="nav-item" data-view="tools">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5a4.2 4.2 0 0 0 5.3 5.3L11 20.6a2.9 2.9 0 0 1-4.1-4.1z"/><path d="M9 5.2A4.2 4.2 0 0 1 5.2 9"/></svg>
@@ -479,6 +523,23 @@
       </div>
     </div>
 
+    <!-- assistant -->
+    <div class="grid view hidden" id="view-assistant">
+      <div class="card span2">
+        <div class="card-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H8l-5 3 1.6-4.6A8 8 0 1 1 21 12z"/></svg>
+          <h3>المساعد</h3>
+        </div>
+        <p class="hint">اكتب اللي عايزه — زي «اعمل أبديت» — وكل رسالة بتتبعت على تيليجرام مع بوت ميمورا ومكتوب إنها من Memora Control.</p>
+        <ul class="list" id="chatList" style="max-height:340px;overflow:auto"></ul>
+        <div class="row" style="margin-top:12px">
+          <input class="txt" id="chatInput" placeholder="اكتب رسالة…">
+          <button class="btn primary" id="chatSend">ابعت</button>
+        </div>
+        <p class="msg" id="chatMsg"></p>
+      </div>
+    </div>
+
     <footer>
       <span>Memora Control 1.0.0</span>
       <span id="footerServer" dir="ltr">—</span>
@@ -500,7 +561,8 @@ const titles = {
   brand: ['اللوجو', 'صورة التطبيق'],
   settings: ['الإعدادات', 'الدخول وتيليجرام'],
   security: ['الأمان', 'الحظر والحماية'],
-  tools: ['أدوات', 'نسخ احتياطي وصيانة']
+  tools: ['أدوات', 'نسخ احتياطي وصيانة'],
+  assistant: ['المساعد', 'شات متوصل ببوت تيليجرام']
 };
 
 function say(id, text, cls) { const n = $(id); if (!n) return; n.textContent = text || ''; n.className = 'msg ' + (cls || ''); }
@@ -531,11 +593,10 @@ function setLoggedOut(message) {
   S.token = '';
   localStorage.removeItem('mc_token');
   $('shell').classList.add('hidden');
-  $('login').classList.remove('hidden');
+  $('login').classList.add('hidden');
   $('loginMsg').textContent = message || '';
-  $('loginMsg').className = 'msg err';
-  if (S.email) $('loginEmail').value = S.email;
-  $('loginServer').value = S.server;
+  if (message) say('gateMsg', message, 'err');
+  registerDevice();
 }
 
 function showView(name) {
@@ -555,7 +616,8 @@ const viewLoaders = {
   brand: () => loadLogo(),
   settings: () => loadSettings(),
   security: () => loadBlocked(),
-  tools: () => loadSettings()
+  tools: () => loadSettings(),
+  assistant: () => {} 
 };
 
 document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
@@ -760,6 +822,8 @@ $('loginForm').addEventListener('submit', async (e) => {
 });
 
 $('signOut').onclick = () => setLoggedOut('');
+$('chatSend').onclick = sendChat;
+$('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendChat(); } });
 $('refreshBtn').onclick = () => loadAll();
 $('newInvite').onclick = async () => {
   try { const d = await api('/api/invites', { method: 'POST', body: '{}' }); say('inviteMsg', 'كود جديد: ' + d.invite.code, 'ok'); loadInvites(); }
@@ -865,6 +929,130 @@ $('syncBtn').onclick = async () => {
   catch (err) { say('syncMsg', err.message, 'err'); }
 };
 
+const chatLog = [];
+
+function renderChat() {
+  const list = $('chatList');
+  if (!list) return;
+  list.innerHTML = '';
+  if (!chatLog.length) { list.innerHTML = '<div class="empty">مفيش رسائل لسه.</div>'; return; }
+  chatLog.forEach((m) => {
+    const li = document.createElement('li');
+    li.className = 'item';
+    const main = document.createElement('div');
+    main.className = 'main';
+    const b = document.createElement('b');
+    b.textContent = m.text;
+    b.dir = 'auto';
+    const sp = document.createElement('span');
+    sp.textContent = m.sent ? 'اتبعتت على تيليجرام' : 'مش اتبعتت — البوت مش متظبط';
+    main.appendChild(b); main.appendChild(sp);
+    li.appendChild(main);
+    list.appendChild(li);
+  });
+  list.scrollTop = list.scrollHeight;
+}
+
+async function sendChat() {
+  const input = $('chatInput');
+  const text = (input.value || '').trim();
+  if (!text) return;
+  input.value = '';
+  try {
+    const res = await api('/api/admin/control-chat', { method: 'POST', body: JSON.stringify({ text }) });
+    chatLog.push({ text, sent: Boolean(res.sent) });
+    say('chatMsg', res.sent ? '' : 'الرسالة اتسجلت بس البوت مش متظبط على السيرفر.', res.sent ? 'ok' : 'err');
+  } catch (err) {
+    chatLog.push({ text, sent: false });
+    say('chatMsg', err.message, 'err');
+  }
+  renderChat();
+}
+
+// A laptop asks to get in. His phone gets the notice; the laptop shows "أنا هو".
+function deviceId() {
+  let id = localStorage.getItem('mc_device');
+  if (!id) {
+    id = 'dev-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
+    localStorage.setItem('mc_device', id);
+  }
+  return id;
+}
+
+function deviceName() {
+  const ua = navigator.userAgent || '';
+  if (/Windows/i.test(ua)) return 'لابتوب ويندوز';
+  if (/Mac/i.test(ua)) return 'ماك';
+  return 'لابتوب';
+}
+
+function showGate(notice) {
+  $('login').classList.add('hidden');
+  $('shell').classList.add('hidden');
+  $('locked').classList.add('hidden');
+  $('gate').classList.remove('hidden');
+  $('gateServer').textContent = S.server;
+  if (notice) { $('gateNotice').textContent = notice; }
+}
+
+function showLocked(message) {
+  $('login').classList.add('hidden');
+  $('shell').classList.add('hidden');
+  $('gate').classList.add('hidden');
+  $('locked').classList.remove('hidden');
+  if (message) $('lockedMsg').textContent = message;
+}
+
+async function registerDevice() {
+  try {
+    const res = await fetch(S.server.replace(/\/+$/, '') + '/api/device/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: deviceId(), deviceName: deviceName() })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 403) { showLocked(data.error || ''); return; }
+    if (!res.ok) { showGate('مش قادر أوصل للسيرفر: ' + (data.error || res.status)); return; }
+    showGate(data.known ? 'اللابتوب ده متسجل قبل كده. اكتب بياناته وادخل.' : null);
+  } catch (err) {
+    showGate('مش قادر أوصل للسيرفر: ' + err.message);
+  }
+}
+
+$('itsMeBtn').onclick = () => {
+  $('gateForm').classList.remove('hidden');
+  $('gateEmail').focus();
+};
+
+$('gateForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = $('gateEmail').value.trim();
+  const password = $('gatePass').value;
+  $('gateBtn').disabled = true;
+  try {
+    const res = await fetch(S.server.replace(/\/+$/, '') + '/api/device/enter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: deviceId(), deviceName: deviceName(), email, password })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 403 && data.blocked) { showLocked(data.error || ''); return; }
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    localStorage.setItem('mc_email', email);
+    S.email = email;
+    S.token = data.token;
+    localStorage.setItem('mc_token', S.token);
+    $('gatePass').value = '';
+    $('gate').classList.add('hidden');
+    setLoggedIn(data.user);
+  } catch (err) {
+    $('gateMsg').textContent = err.message;
+    $('gateMsg').className = 'msg err';
+  } finally {
+    $('gateBtn').disabled = false;
+  }
+});
+
 // boot: keep the session so the owner does not retype the password
 $('loginServer').value = S.server;
 if (S.email) $('loginEmail').value = S.email;
@@ -879,7 +1067,7 @@ if (S.token) {
     }
   })();
 } else {
-  $('login').classList.remove('hidden');
+  registerDevice();
 }
 </script>
 </body>
