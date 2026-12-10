@@ -148,7 +148,7 @@
     </div>
     <div class="field">
       <label for="loginServer">عنوان السيرفر</label>
-      <input id="loginServer" dir="ltr" placeholder="http://127.0.0.1:3000">
+      <input id="loginServer" dir="ltr" placeholder="http://100.96.217.181:3000">
     </div>
     <div class="field">
       <label for="loginEmail">البريد الإلكتروني</label>
@@ -168,7 +168,7 @@
     <div class="login-head">
       <img src="logo-default.png" alt="">
       <div>
-        <h1>بنستنى موافقة من الموبايل</h1>
+        <h1 id="gateTitle">بنستنى موافقة من الموبايل</h1>
         <p class="sub" id="gateSub">اللابتوب ده عايز يدخل على Memora Control.</p>
       </div>
     </div>
@@ -177,7 +177,15 @@
     </div>
     <p class="msg" id="gateNotice" style="margin:0">بعتنا للموبايل. افتح تطبيق ميمورا على الموبايل، دوس «أنا هو»، واكتب بياناتك هناك.</p>
     <p class="msg" id="gateMsg"></p>
-    <p class="msg" id="gateServer" dir="ltr" style="margin-top:14px;font-size:10.5px;color:#4f5a68"></p>
+    <div class="field" style="margin-top:14px;margin-bottom:0">
+      <label for="gateServerInput">عنوان السيرفر</label>
+      <div class="row">
+        <input id="gateServerInput" dir="ltr" autocomplete="off" spellcheck="false" placeholder="http://100.96.217.181:3000">
+        <button class="btn" id="gateConnectBtn" type="button">توصيل</button>
+      </div>
+    </div>
+    <ul class="list" id="gateAttempts"></ul>
+    <p class="msg" id="gateServer" dir="ltr" style="margin-top:12px;font-size:10.5px;color:#4f5a68"></p>
   </div>
 </section>
 
@@ -541,7 +549,8 @@
 const $ = (id) => document.getElementById(id);
 const S = {
   token: localStorage.getItem('mc_token') || '',
-  server: localStorage.getItem('mc_server') || 'http://127.0.0.1:3000',
+  server: localStorage.getItem('mc_server') || '',
+  source: '',
   email: localStorage.getItem('mc_email') || '',
   user: null
 };
@@ -571,13 +580,20 @@ async function api(path, options) {
   return data;
 }
 
+let PANEL_VERSION = '';
+
 async function setAppVersion() {
   const line = $('appVersionLine');
   if (!line) return;
   try {
     if (window.memoraDesktop && typeof window.memoraDesktop.appVersion === 'function') {
       const v = await window.memoraDesktop.appVersion();
-      if (v) { line.textContent = 'Memora Control ' + v; return; }
+      if (v) {
+        PANEL_VERSION = String(v);
+        line.textContent = 'Memora Control ' + PANEL_VERSION;
+        if ($('kvPanel')) $('kvPanel').textContent = 'v' + PANEL_VERSION;
+        return;
+      }
     }
   } catch (err) {}
   line.textContent = 'Memora Control';
@@ -600,7 +616,7 @@ function setLoggedOut(message) {
   $('login').classList.add('hidden');
   $('loginMsg').textContent = message || '';
   if (message) say('gateMsg', message, 'err');
-  registerDevice();
+  connect(S.server);
 }
 
 function showView(name) {
@@ -641,7 +657,7 @@ async function loadAll() {
     $('versionHint').textContent = 'التحديث بينزّل أحدث نسخة منشورة على السيرفر.';
     $('statVersion').textContent = 'v' + (health.version || '?');
     $('kvServer').textContent = 'v' + (health.version || '?');
-    $('kvPanel').textContent = 'v1.0.0';
+    $('kvPanel').textContent = PANEL_VERSION ? 'v' + PANEL_VERSION : '—';
   } catch (err) {
     $('serverPill').className = 'pill bad';
     $('serverPillText').textContent = 'مش متصل';
@@ -997,12 +1013,48 @@ function setGateState(text, kind) {
   $('gatePill').className = 'pill ' + (kind || '');
 }
 
+const SOURCE_LABEL = {
+  saved: 'العنوان المحفوظ',
+  manual: 'العنوان اللي كتبته',
+  tailscale: 'تايلسكيل',
+  lan: 'الشبكة المحلية'
+};
+
+const FAIL_LABEL = {
+  ok: 'شغال',
+  self: 'ده عنوان اللابتوب نفسه',
+  down: 'الجهاز موجود بس السيرفر مش شغال',
+  noanswer: 'مفيش رد',
+  unreachable: 'مش قادر أوصل للشبكة',
+  badname: 'العنوان مش معروف',
+  notmemora: 'رد مش رد ميمورا',
+  bad: 'العنوان مش صحيح',
+  scan: 'مسح الشبكة'
+};
+
+function setGateHead(mode) {
+  const title = $('gateTitle');
+  const sub = $('gateSub');
+  if (!title || !sub) return;
+  if (mode === 'offline') {
+    title.textContent = 'مش متوصل بالسيرفر';
+    sub.textContent = 'لازم نوصل لسيرفر الميمورا اللي على الموبايل الأول.';
+  } else {
+    title.textContent = 'بنستنى موافقة من الموبايل';
+    sub.textContent = 'اللابتوب ده عايز يدخل على Memora Control.';
+  }
+}
+
 function showGate() {
   $('login').classList.add('hidden');
   $('shell').classList.add('hidden');
   $('locked').classList.add('hidden');
   $('gate').classList.remove('hidden');
-  $('gateServer').textContent = S.server;
+  const input = $('gateServerInput');
+  if (input && document.activeElement !== input) input.value = S.server;
+  if (!S.server) $('gateServer').textContent = '';
+  else if (S.source) $('gateServer').textContent = 'متوصل بـ ' + S.server + (SOURCE_LABEL[S.source] ? ' · ' + SOURCE_LABEL[S.source] : '');
+  else $('gateServer').textContent = 'بنجرّب ' + S.server;
 }
 
 function showLocked(message) {
@@ -1014,12 +1066,191 @@ function showLocked(message) {
   if (message) $('lockedMsg').textContent = message;
 }
 
+// Every address we tried, and why it did not answer, so the window never says a vague
+// "cannot reach the server" while hiding which address it was.
+function renderAttempts(attempts) {
+  const list = $('gateAttempts');
+  if (!list) return;
+  list.innerHTML = '';
+  const rows = (attempts || []).filter((a) => a && a.base);
+  if (!rows.length) return;
+  rows.forEach((a) => {
+    const li = document.createElement('li');
+    li.className = 'item';
+    const main = document.createElement('div');
+    main.className = 'main';
+    const b = document.createElement('b');
+    b.dir = 'ltr';
+    b.textContent = a.base;
+    const sp = document.createElement('span');
+    const bits = [];
+    if (SOURCE_LABEL[a.source]) bits.push(SOURCE_LABEL[a.source]);
+    bits.push(FAIL_LABEL[a.kind] || '');
+    if (a.detail && a.kind !== 'ok') bits.push('(' + a.detail + ')');
+    sp.textContent = bits.filter(Boolean).join(' · ');
+    main.appendChild(b); main.appendChild(sp);
+    li.appendChild(main);
+    const tag = document.createElement('span');
+    tag.className = 'tag ' + (a.kind === 'ok' ? 'ok' : 'off');
+    tag.textContent = a.kind === 'ok' ? 'شغال' : 'مش شغال';
+    li.appendChild(tag);
+    list.appendChild(li);
+  });
+}
+
+// The message has to tell the three cases apart: the laptop is looking at itself, the
+// phone is on but the server is stopped, or nothing on this network answers at all.
+function failureSummary(attempts) {
+  const rows = (attempts || []).filter((a) => a && a.base);
+  const kinds = rows.map((a) => a.kind);
+  const has = (k) => kinds.indexOf(k) !== -1;
+  const real = rows.filter((a) => a.kind !== 'scan');
+  if (has('down')) {
+    return {
+      pill: 'السيرفر مش شغال',
+      text: 'الموبايل متوصل، بس سيرفر ميمورا مش شغال عليه. شغّله من تيرمكس (node server.js) واستنى ثانية، وبعدين دوس «توصيل».'
+    };
+  }
+  if (real.length && real.every((a) => a.kind === 'self')) {
+    return {
+      pill: 'العنوان غلط',
+      text: 'العنوان المحفوظ هو عنوان اللابتوب نفسه (127.0.0.1)، وده مش بيوصل للموبايل. اكتب عنوان الموبايل فوق: 100.96.217.181:3000 لو على تايلسكيل، أو عنوان الشبكة المحلية زي 192.168.100.48:3000.'
+    };
+  }
+  if (has('notmemora')) {
+    return {
+      pill: 'رد غريب',
+      text: 'فيه جهاز بيرد على العنوان ده، بس مش سيرفر ميمورا. اتأكد من البورت 3000 ومن العنوان.'
+    };
+  }
+  if (has('badname') || has('bad')) {
+    return {
+      pill: 'العنوان مش صحيح',
+      text: 'العنوان مش مكتوب صح. اكتبه بالشكل ده: http://100.96.217.181:3000'
+    };
+  }
+  return {
+    pill: 'مش لاقي السيرفر',
+    text: 'مفيش أي جهاز بيرد على العناوين دي. اتأكد إن الموبايل واللابتوب على نفس الشبكة، أو إن تايلسكيل شغال على الاتنين.'
+  };
+}
+
+async function findServerInPage(saved, manual) {
+  const tries = manual
+    ? [{ base: saved, source: 'manual' }]
+    : [{ base: saved, source: 'saved' }, { base: 'http://100.96.217.181:3000', source: 'tailscale' }];
+  const attempts = [];
+  for (const t of tries) {
+    if (!t.base) continue;
+    try {
+      const res = await fetch(t.base.replace(/\/+$/, '') + '/api/health', { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      const kind = res.ok && data && data.ok ? 'ok' : 'notmemora';
+      attempts.push({ base: t.base, source: t.source, kind, detail: 'HTTP ' + res.status });
+      if (kind === 'ok') return { ok: true, server: t.base, source: t.source, attempts };
+    } catch (err) {
+      attempts.push({ base: t.base, source: t.source, kind: 'noanswer', detail: 'مفيش رد' });
+    }
+  }
+  return { ok: false, attempts };
+}
+
+// The desktop app does this in the main process, which can name the reason a connection
+// failed. In a plain browser the page falls back to plain requests.
+async function findServer(saved, manual) {
+  const desktop = window.memoraDesktop;
+  if (desktop && typeof desktop.discover === 'function') {
+    if (manual) {
+      const one = await desktop.probe(saved);
+      if (one && one.kind === 'ok') return { ok: true, server: one.base, source: 'manual', attempts: [one] };
+      return { ok: false, attempts: [one || { base: saved, kind: 'bad' }] };
+    }
+    return await desktop.discover(saved);
+  }
+  return await findServerInPage(saved, manual);
+}
+
+let connecting = false;
+let connFailed = false;
+
+async function connect(saved, manual) {
+  if (connecting) return;
+  connecting = true;
+  S.source = '';
+  showGate();
+  $('gateMsg').textContent = '';
+  $('gateMsg').className = 'msg';
+  renderAttempts([]);
+  $('gateNotice').textContent = manual
+    ? 'بنجرّب العنوان اللي كتبته.'
+    : 'بندور على سيرفر ميمورا. أول ما نوصله، هنستنى موافقة من الموبايل.';
+  setGateState(manual ? 'بنجرّب العنوان…' : 'بدور على السيرفر…', '');
+  let result;
+  try {
+    result = await findServer(saved, manual);
+  } catch (err) {
+    result = { ok: false, attempts: [{ base: saved || '', kind: 'bad', detail: String((err && err.message) || err) }] };
+  }
+  connecting = false;
+  if (result && result.ok) {
+    S.server = result.server;
+    S.source = result.source || '';
+    connFailed = false;
+    localStorage.setItem('mc_server', S.server);
+    if (window.memoraDesktop && typeof window.memoraDesktop.setServer === 'function') {
+      try { window.memoraDesktop.setServer(S.server); } catch (err) {}
+    }
+    $('gateServerInput').value = S.server;
+    $('gateServer').textContent = 'متوصل بـ ' + S.server + (SOURCE_LABEL[S.source] ? ' · ' + SOURCE_LABEL[S.source] : '');
+    renderAttempts([]);
+    setGateHead('waiting');
+    $('gateNotice').textContent = 'بعتنا للموبايل. افتح تطبيق ميمورا على الموبايل، دوس «أنا هو»، واكتب بياناتك هناك.';
+    await registerDevice();
+    return;
+  }
+  const attempts = (result && result.attempts) || [];
+  const verdict = failureSummary(attempts);
+  connFailed = true;
+  setGateHead('offline');
+  $('gateNotice').textContent = '';
+  setGateState(verdict.pill, 'bad');
+  $('gateMsg').className = 'msg err';
+  $('gateMsg').textContent = verdict.text;
+  $('gateServer').textContent = S.server ? ('العنوان الحالي: ' + S.server) : '';
+  renderAttempts(attempts);
+}
+
+// Re-check the address the gate is pointed at and say plainly why it is not answering.
+async function failGate() {
+  connFailed = true;
+  const result = await findServer(S.server, true).catch(() => null);
+  const attempts = (result && result.attempts) || [];
+  const verdict = failureSummary(attempts);
+  setGateHead('offline');
+  $('gateNotice').textContent = '';
+  setGateState(verdict.pill, 'bad');
+  $('gateMsg').className = 'msg err';
+  $('gateMsg').textContent = verdict.text;
+  $('gateServer').textContent = S.server ? ('العنوان الحالي: ' + S.server) : '';
+  renderAttempts(attempts);
+}
+
+function clearGateFailure() {
+  if (!connFailed) return;
+  connFailed = false;
+  setGateHead('waiting');
+  setGateState('بنستنى…', '');
+  $('gateMsg').textContent = '';
+  $('gateMsg').className = 'msg';
+  renderAttempts([]);
+}
+
 async function pollApproval() {
   try {
     const res = await fetch(S.server.replace(/\/+$/, '') + '/api/device/await?deviceId=' + encodeURIComponent(deviceId()));
     const data = await res.json().catch(() => ({}));
     if (res.status === 403) { showLocked(data.error || ''); return; }
-    if (!res.ok) return;
+    if (!res.ok) { if (!connFailed) await failGate(); return; }
     if (data.status === 'approved' && data.token) {
       if (waitTimer) { clearInterval(waitTimer); waitTimer = null; }
       S.token = data.token;
@@ -1036,8 +1267,9 @@ async function pollApproval() {
       return;
     }
     if (data.status === 'denied') { showLocked('الموبايل رفض اللابتوب ده.'); return; }
+    clearGateFailure();
   } catch (err) {
-    setGateState('مش قادر أوصل للسيرفر', 'bad');
+    if (!connFailed) await failGate();
   }
 }
 
@@ -1052,30 +1284,58 @@ async function registerDevice() {
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 403) { showLocked(data.error || ''); return; }
-    if (!res.ok) { setGateState('مش قادر أوصل للسيرفر', 'bad'); return; }
+    if (!res.ok) { await failGate(); return; }
+    connFailed = false;
     if (data.status === 'approved') { pollApproval(); }
   } catch (err) {
-    setGateState('مش قادر أوصل للسيرفر', 'bad');
+    await failGate();
+    return;
   }
   if (!waitTimer) waitTimer = setInterval(pollApproval, 2000);
 }
 
+$('gateConnectBtn').onclick = () => {
+  const typed = ($('gateServerInput').value || '').trim();
+  const clean = (typed && !/^https?:\/\//i.test(typed) ? 'http://' + typed : typed).replace(/\/+$/, '');
+  if (!clean) return say('gateMsg', 'اكتب عنوان السيرفر الأول.', 'err');
+  if (waitTimer) { clearInterval(waitTimer); waitTimer = null; }
+  S.server = clean;
+  localStorage.setItem('mc_server', S.server);
+  connect(S.server, true);
+};
+$('gateServerInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); $('gateConnectBtn').click(); }
+});
+
 // boot: keep the session so the owner does not retype the password
 $('loginServer').value = S.server;
 if (S.email) $('loginEmail').value = S.email;
-if (S.token) {
-  (async () => {
+(async () => {
+  if (S.token) {
     try {
       const me = await api('/api/auth/me');
       if (me && me.user && me.user.role === 'admin') { setLoggedIn(me.user); return; }
       setLoggedOut('ادخل تاني.');
+      return;
     } catch (err) {
+      // The session may be fine and only the saved address stale: find the phone first.
+      const found = await findServer(S.server, false).catch(() => null);
+      if (found && found.ok) {
+        S.server = found.server;
+        S.source = found.source || '';
+        localStorage.setItem('mc_server', S.server);
+        $('loginServer').value = S.server;
+        try {
+          const again = await api('/api/auth/me');
+          if (again && again.user && again.user.role === 'admin') { setLoggedIn(again.user); return; }
+        } catch (err2) {}
+      }
       setLoggedOut('الجلسة انتهت. ادخل تاني.');
+      return;
     }
-  })();
-} else {
-  registerDevice();
-}
+  }
+  connect(S.server);
+})();
 </script>
 </body>
 </html>

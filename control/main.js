@@ -12,7 +12,13 @@ const { parseSha, verifyFile } = require('./sha');
 const APP_VERSION = app.getVersion();
 const REPO = 'Seif796/memora';
 const CHECK_MS = 15 * 60 * 1000;
-const DEFAULT_SERVERS = ['http://100.96.217.181:3000', 'http://127.0.0.1:3000'];
+// His phone answers on Tailscale, and on the home network under whatever address the router
+// gave it. 127.0.0.1 is deliberately absent: on the laptop that is the laptop itself, which
+// is exactly the address that made the old build say it could not reach the server.
+const KNOWN_SERVERS = [
+    { base: 'http://100.96.217.181:3000', source: 'tailscale' },
+    { base: 'http://192.168.100.48:3000', source: 'lan' }
+];
 
 let mainWindow = null;
 let notifiedVersion = '';
@@ -41,9 +47,12 @@ function writeConfig(patch) {
 
 function serverList() {
     const list = [];
-    const saved = String(readConfig().server || '').replace(/\/+$/, '');
+    const config = readConfig();
+    const saved = String(config.server || '').replace(/\/+$/, '');
     if (saved) list.push(saved);
-    for (const base of DEFAULT_SERVERS) if (!list.includes(base)) list.push(base);
+    for (const item of KNOWN_SERVERS) if (!list.includes(item.base)) list.push(item.base);
+    const lan = String(config.lan || '').replace(/\/+$/, '');
+    if (lan && !list.includes(lan)) list.push(lan);
     return list;
 }
 
@@ -82,6 +91,178 @@ async function getText(url) {
     let body = '';
     for await (const chunk of res) body += chunk;
     return body;
+}
+
+// ---- Finding the phone ----
+// The laptop is a different machine from the server, so 127.0.0.1 can never work here.
+// Every candidate address is probed and the reason each one failed is kept, so the window
+// can say which address it tried and whether the phone is simply not running the server.
+const PROBE_TIMEOUT = 2500;
+const LAN_PORT = 3000;
+const LAN_SCAN_TIMEOUT = 1200;
+const LAN_SCAN_WORKERS = 48;
+
+function isLoopbackHost(host) {
+    const h = String(host || '').toLowerCase();
+    return h === 'localhost' || h === '::1' || h === '0.0.0.0' || /^127\./.test(h);
+}
+
+function lanPrefixes() {
+    const out = [];
+    const nets = os.networkInterfaces();
+    for (const name of Object.keys(nets)) {
+        for (const net of nets[name] || []) {
+            const v4 = net.family === 'IPv4' || net.family === 4;
+            if (!v4 || net.internal) continue;
+            const parts = String(net.address).split('.');
+            if (parts.length !== 4) continue;
+            const prefix = parts.slice(0, 3).join('.');
+            if (!out.includes(prefix)) out.push(prefix);
+        }
+    }
+    return out;
+}
+
+function probeOnce(base, timeoutMs) {
+    const clean = String(base || '').trim().replace(/\/+$/, '');
+    return new Promise((resolve) => {
+        let parsed = null;
+        try {
+            parsed = new URL(clean + '/api/health');
+        } catch (err) {
+            parsed = null;
+        }
+        if (!parsed || !/^https?:$/.test(parsed.protocol) || !parsed.hostname) {
+            return resolve({ base: clean, host: '', kind: 'bad', detail: 'العنوان مش صحيح' });
+        }
+        const host = parsed.hostname;
+        const mod = parsed.protocol === 'https:' ? https : http;
+        let settled = false;
+        const finish = (result) => {
+            if (settled) return;
+            settled = true;
+            resolve(Object.assign({ base: clean, host }, result));
+        };
+        const req = mod.get({
+            protocol: parsed.protocol,
+            hostname: host,
+            port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+            path: parsed.pathname + parsed.search,
+            headers: { Accept: 'application/json' },
+            timeout: timeoutMs || PROBE_TIMEOUT
+        }, (res) => {
+            let body = '';
+            res.setEncoding('utf8');
+            res.on('data', (chunk) => { if (body.length < 4096) body += chunk; });
+            res.on('end', () => {
+                if (res.statusCode !== 200) return finish({ kind: 'notmemora', detail: 'HTTP ' + res.statusCode });
+                try {
+                    const data = JSON.parse(body);
+                    if (data && data.ok) return finish({ kind: 'ok', version: String(data.version || '') });
+                } catch (err) {}
+                finish({ kind: 'notmemora', detail: 'الرد مش رد ميمورا' });
+            });
+            res.on('error', () => finish({ kind: 'noanswer', detail: 'الاتصال اتقطع' }));
+        });
+        req.on('timeout', () => { req.destroy(new Error('timeout')); });
+        req.on('error', (err) => {
+            const code = String((err && err.code) || '');
+            if (code === 'ECONNREFUSED') return finish({ kind: 'down', detail: 'البورت ' + LAN_PORT + ' مقفول' });
+            if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return finish({ kind: 'badname', detail: 'العنوان مش معروف' });
+            if (code === 'EHOSTUNREACH' || code === 'ENETUNREACH' || code === 'EADDRNOTAVAIL') {
+                return finish({ kind: 'unreachable', detail: 'مفيش طريق للشبكة دي' });
+            }
+            finish({ kind: 'noanswer', detail: code || String((err && err.message) || 'timeout') });
+        });
+    });
+}
+
+// A saved 127.0.0.1 is the laptop looking at itself. That is a different story from a
+// phone that is on but has the server stopped, and the window must not blur the two.
+function classify(result) {
+    if (result && result.kind !== 'ok' && isLoopbackHost(result.host)) {
+        return Object.assign({}, result, { kind: 'self', detail: 'ده عنوان اللابتوب نفسه' });
+    }
+    return result;
+}
+
+async function probe(base, timeoutMs) {
+    return classify(await probeOnce(base, timeoutMs));
+}
+
+async function scanLan(seen) {
+    const attempts = [];
+    let scanned = 0;
+    for (const prefix of lanPrefixes()) {
+        const queue = [];
+        for (let i = 1; i <= 254; i++) queue.push(prefix + '.' + i);
+        const up = [];
+        let hit = null;
+        const worker = async () => {
+            while (queue.length && !hit) {
+                const host = queue.shift();
+                const base = 'http://' + host + ':' + LAN_PORT;
+                if (seen.has(base)) continue;
+                seen.add(base);
+                scanned += 1;
+                const result = await probeOnce(base, LAN_SCAN_TIMEOUT);
+                if (result.kind === 'ok') {
+                    hit = Object.assign({ source: 'lan' }, result);
+                    return;
+                }
+                if (result.kind === 'down' || result.kind === 'notmemora') up.push(host);
+            }
+        };
+        await Promise.all(Array.from({ length: LAN_SCAN_WORKERS }, worker));
+        if (up.length) {
+            attempts.push({
+                base: prefix + '.0/24',
+                kind: 'scan',
+                detail: 'أجهزة بترد على الشبكة: ' + up.slice(0, 4).join(', ')
+            });
+        }
+        if (hit) return { hit, attempts, scanned };
+    }
+    return { hit: null, attempts, scanned };
+}
+
+// Saved address first, then Tailscale, then the LAN he was on last time, then a short scan
+// of the network this laptop is on. The first one that answers /api/health wins.
+async function discover(saved) {
+    const config = readConfig();
+    const attempts = [];
+    const seen = new Set();
+    const candidates = [];
+    const add = (base, source) => {
+        const clean = String(base || '').trim().replace(/\/+$/, '');
+        if (!clean || seen.has(clean)) return;
+        seen.add(clean);
+        candidates.push({ base: clean, source });
+    };
+    add(saved, 'saved');
+    for (const item of KNOWN_SERVERS) add(item.base, item.source);
+    add(config.lan, 'lan');
+
+    for (const item of candidates) {
+        const result = await probe(item.base, PROBE_TIMEOUT);
+        attempts.push(Object.assign({ source: item.source }, result));
+        if (result.kind === 'ok') return { ok: true, server: result.base, source: item.source, attempts };
+    }
+
+    const scan = await scanLan(seen);
+    attempts.push.apply(attempts, scan.attempts);
+    if (scan.hit) {
+        attempts.push(Object.assign({ source: 'lan' }, scan.hit));
+        return { ok: true, server: scan.hit.base, source: 'lan', attempts, scanned: scan.scanned };
+    }
+    return { ok: false, attempts, scanned: scan.scanned };
+}
+
+function rememberServer(hit) {
+    const patch = { server: hit.base };
+    if (hit.source === 'lan') patch.lan = hit.base;
+    writeConfig(patch);
+    return patch;
 }
 
 // The published fingerprint of an exe. The release carries a .sha256 file next to the
@@ -266,6 +447,8 @@ function createWindow() {
         minWidth: 820,
         minHeight: 620,
         title: 'Memora Control',
+        // The window and taskbar carry the Memora logo, not Electron's default icon.
+        icon: path.join(__dirname, 'build-icon.png'),
         backgroundColor: '#0a0e13',
         autoHideMenuBar: true,
         webPreferences: {
@@ -317,6 +500,28 @@ ipcMain.handle('memora:server', (event, url) => {
     const clean = String(url || '').trim().replace(/\/+$/, '');
     if (clean) writeConfig({ server: clean });
     return { ok: true, server: clean };
+});
+
+// The page asks for a server; this side does the network work so a failure carries a
+// reason instead of the renderer's generic "Failed to fetch".
+ipcMain.handle('memora:discover', async (event, saved) => {
+    try {
+        const result = await discover(saved);
+        if (result.ok) rememberServer(result);
+        return result;
+    } catch (err) {
+        return { ok: false, attempts: [], error: String((err && err.message) || err) };
+    }
+});
+
+ipcMain.handle('memora:probe', async (event, url) => {
+    try {
+        const result = await probe(url, PROBE_TIMEOUT);
+        if (result.kind === 'ok') rememberServer({ base: result.base, source: 'saved' });
+        return result;
+    } catch (err) {
+        return { base: String(url || ''), kind: 'bad', detail: String((err && err.message) || err) };
+    }
 });
 
 async function installUpdate(version) {

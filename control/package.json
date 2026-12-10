@@ -1,7 +1,7 @@
 {
   "name": "memora-control",
   "productName": "Memora Control",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Memora Control - the laptop control panel",
   "main": "main.js",
   "author": "Seif Hamza",
@@ -32,7 +32,8 @@
         "portable"
       ],
       "artifactName": "MemoraControl-Setup-${version}.exe",
-      "signAndEditExecutable": false
+      "signAndEditExecutable": false,
+      "icon": "build-icon.png"
     },
     "compression": "normal",
     "electronLanguages": [
