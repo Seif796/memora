@@ -1899,12 +1899,12 @@ body.light .update-btn.has-update {
    Decorative; the header keeps a strip free so he never sits on top of the
    greeting or the buttons. */
 .header {
-    padding-right: 88px;
+    padding-right: 60px;
 }
 
 .header > .corner-mascot {
     --mascot-bob: 2px;
-    --mascot-size: 76px;
+    --mascot-size: 44px;
     position: absolute;
     top: -2px;
     right: 0;
@@ -1951,7 +1951,7 @@ body.light .update-btn.has-update {
 
 @media (max-width: 600px) {
     .header {
-        padding-right: 66px;
+        padding-right: 44px;
     }
     /* The badge owns the top-right corner on a phone, so the chips wrap
        instead of running under it. */
@@ -1960,7 +1960,7 @@ body.light .update-btn.has-update {
     }
     .header > .corner-mascot {
         --mascot-bob: 1px;
-        --mascot-size: 56px;
+        --mascot-size: 32px;
         top: 0;
     }
 }
