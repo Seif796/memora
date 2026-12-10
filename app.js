@@ -3116,3 +3116,103 @@ init();
 // boot.js watches this: if it never appears, the bundle that was just applied is rolled
 // back on the next start.
 window.__memoraBooted = true;
+
+// ---- Devices waiting for his approval -------------------------------------------------
+// A laptop that opens Memora Control waits here. He taps "أنا هو" on the phone, types his
+// own username and password, and the laptop goes in. "مش أنا" blocks that laptop for good.
+let devicePollTimer = null;
+let deviceBusy = false;
+let deviceShowing = null;
+
+function deviceModalEls() {
+    return {
+        modal: document.getElementById('device-modal'),
+        text: document.getElementById('device-modal-text'),
+        cred: document.getElementById('device-cred'),
+        user: document.getElementById('device-user'),
+        pass: document.getElementById('device-pass'),
+        itsme: document.getElementById('device-itsme'),
+        deny: document.getElementById('device-deny')
+    };
+}
+
+function showDeviceModal(device) {
+    const el = deviceModalEls();
+    if (!el.modal || deviceShowing === device.deviceId) return;
+    deviceShowing = device.deviceId;
+    el.text.textContent = `«${device.name || 'لابتوب'}» عايز يدخل على Memora Control. لو ده إنت، دوس «أنا هو» واكتب بياناتك.`;
+    el.cred.classList.add('hidden');
+    el.itsme.classList.remove('hidden');
+    el.itsme.textContent = 'أنا هو';
+    el.modal.classList.remove('hidden');
+}
+
+function hideDeviceModal() {
+    const el = deviceModalEls();
+    if (el.modal) el.modal.classList.add('hidden');
+    deviceShowing = null;
+}
+
+async function pollPendingDevices() {
+    if (deviceBusy || guestMode || !authToken) return;
+    const el = deviceModalEls();
+    if (!el.modal) return;
+    if (!el.modal.classList.contains('hidden')) return;
+    try {
+        const data = await api('/api/admin/devices', { timeout: 6000 });
+        const pending = (data && data.pending) || [];
+        if (pending.length) showDeviceModal(pending[0]);
+    } catch (err) {}
+}
+
+async function approveDevice() {
+    const el = deviceModalEls();
+    const username = (el.user.value || '').trim();
+    const password = el.pass.value || '';
+    if (!username || !password) {
+        el.text.textContent = 'اكتب اسم المستخدم والباسورد.';
+        return;
+    }
+    deviceBusy = true;
+    try {
+        await api('/api/admin/devices/approve', { method: 'POST', body: JSON.stringify({ deviceId: deviceShowing, username, password }) });
+        el.pass.value = '';
+        el.text.textContent = 'تمام. اللابتوب دخل.';
+        setTimeout(hideDeviceModal, 1400);
+    } catch (err) {
+        el.text.textContent = err.message || 'مش قادر أوافق.';
+    } finally {
+        deviceBusy = false;
+    }
+}
+
+async function denyDevice() {
+    const el = deviceModalEls();
+    deviceBusy = true;
+    try {
+        await api('/api/admin/devices/deny', { method: 'POST', body: JSON.stringify({ deviceId: deviceShowing }) });
+        el.text.textContent = 'اللابتوب ده اترفض ومش هيدخل تاني.';
+        setTimeout(hideDeviceModal, 1600);
+    } catch (err) {
+        el.text.textContent = err.message || 'مش قادر أرفض.';
+    } finally {
+        deviceBusy = false;
+    }
+}
+
+(function wireDeviceModal() {
+    const el = deviceModalEls();
+    if (!el.modal) return;
+    el.itsme.addEventListener('click', () => {
+        if (el.cred.classList.contains('hidden')) {
+            el.cred.classList.remove('hidden');
+            el.itsme.textContent = 'ادخل';
+            el.user.focus();
+            return;
+        }
+        approveDevice();
+    });
+    el.deny.addEventListener('click', denyDevice);
+    devicePollTimer = setInterval(pollPendingDevices, 8000);
+    setTimeout(pollPendingDevices, 2500);
+})();
