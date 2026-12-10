@@ -477,6 +477,11 @@ function createWindow() {
         if (/^https?:/i.test(url)) shell.openExternal(url);
         return { action: 'deny' };
     });
+    mainWindow.webContents.on('did-finish-load', () => {
+        if (lastUpdateMessage && mainWindow) {
+            mainWindow.webContents.send('memora:update-result', lastUpdateMessage);
+        }
+    });
     mainWindow.on('closed', () => {
         mainWindow = null;
     });
@@ -550,18 +555,74 @@ ipcMain.handle('memora:probe', async (event, url) => {
     }
 });
 
+// Where the setup puts the app, so the script can start it again afterwards.
+function installedExePath() {
+    const base = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Local');
+    return path.join(base, 'Programs', 'Memora Control', 'Memora Control.exe');
+}
+
+function updateStatePath() {
+    return path.join(app.getPath('userData'), 'update-state.json');
+}
+
+function readUpdateState() {
+    try { return JSON.parse(fs.readFileSync(updateStatePath(), 'utf8')); } catch (err) { return null; }
+}
+
+function writeUpdateState(state) {
+    try { fs.writeFileSync(updateStatePath(), JSON.stringify(state || {}), 'utf8'); } catch (err) {}
+}
+
+function clearUpdateState() {
+    try { fs.unlinkSync(updateStatePath()); } catch (err) {}
+}
+
 // An installer replaces the whole app and rebuilds its shortcuts, so it is started after this
 // process is gone. A portable exe is swapped in place by the script above.
-function runInstaller(downloaded) {
+//
+// The setup runs quietly and then the app is opened again by the script itself: an update that
+// ends on an empty desktop looks exactly like a crash. The setup's exit code is written next to
+// the app's own data, so the build that comes back can say out loud that it did not take.
+function runInstaller(downloaded, version) {
     const script = path.join(os.tmpdir(), `memora-control-setup-${Date.now()}.cmd`);
+    const rcFile = path.join(app.getPath('userData'), 'update-rc.txt');
+    try { fs.unlinkSync(rcFile); } catch (err) {}
+    writeUpdateState({ version: String(version || ''), phase: 'installing', at: new Date().toISOString(), rcFile });
+    const target = installedExePath();
+    const home = process.env.USERPROFILE || '';
+    const desktopLink = path.join(home, 'Desktop', 'Memora Control.lnk');
+    const startLink = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Memora Control.lnk');
     const lines = [
         '@echo off',
         'timeout /t 3 /nobreak >nul',
-        `start "" "${downloaded}" /S`,
+        `start "" /wait "${downloaded}" /S`,
+        'set RC=%ERRORLEVEL%',
+        `>"${rcFile}" echo %RC%`,
+        // Let the installer finish writing before anything is started.
+        'timeout /t 2 /nobreak >nul',
+        `if exist "${target}" start "" "${target}"`,
+        `if not exist "${target}" if exist "${desktopLink}" start "" "${desktopLink}"`,
+        `if not exist "${target}" if not exist "${desktopLink}" if exist "${startLink}" start "" "${startLink}"`,
+        `if not exist "${target}" if not exist "${desktopLink}" if not exist "${startLink}" start "" "${process.execPath}"`,
         'del "%~f0"'
     ];
     fs.writeFileSync(script, lines.join('\r\n'), 'utf8');
     spawn('cmd.exe', ['/c', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+}
+
+// Runs on the build that comes back after an install. Silence is what made the last failure
+// look like a crash, so a failed install becomes a line at the top of the window.
+let lastUpdateMessage = '';
+function reportLastUpdate() {
+    const state = readUpdateState();
+    if (!state || state.phase !== 'installing') return;
+    clearUpdateState();
+    let rc = '';
+    try { rc = String(fs.readFileSync(String(state.rcFile || ''), 'utf8')).trim(); } catch (err) {}
+    const wanted = String(state.version || '');
+    if (wanted && !newer(wanted, APP_VERSION)) return; // it landed
+    const why = rc && rc !== '0' ? `التثبيت رجع بكود ${rc}.` : 'التثبيت ماخلّصش.';
+    lastUpdateMessage = `التحديث لـ v${wanted || '?'} ماحصلش. ${why} إنت لسه على v${APP_VERSION}. دوس «تحديث» وجرّب تاني.`;
 }
 
 async function installUpdate(version) {
@@ -593,7 +654,7 @@ async function installUpdate(version) {
             };
         }
         if (/^MemoraControl-Setup-/i.test(usedName)) {
-            runInstaller(file);
+            runInstaller(file, version);
             setTimeout(() => app.quit(), 600);
             return { ok: true };
         }
@@ -633,6 +694,7 @@ if (!single) {
     app.whenReady().then(() => {
         notifiedVersion = String(readConfig().notifiedVersion || '');
         ensureInstalled();
+        reportLastUpdate();
         createWindow();
         setTimeout(autoUpdateOnLaunch, 3000);
         setTimeout(backgroundCheck, 8000);

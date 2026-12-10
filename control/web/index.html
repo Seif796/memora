@@ -193,6 +193,7 @@
 </section>
 
 <div class="shell hidden" id="shell">
+  <div id="updateBanner" class="hidden" style="margin:12px 16px 0;padding:11px 13px;border-radius:12px;background:#3a1f22;border:1px solid #7d3b41;color:#ffb4b4;font-size:13px;line-height:1.7"></div>
   <aside>
     <div class="brand">
       <span class="brand-logo-wrap">
@@ -1611,6 +1612,15 @@ function ctrlUpdateLine(info) {
 // The modal sits at the end of the page, after this script, so its buttons are wired once the
 // document is parsed instead of at parse time.
 document.addEventListener('DOMContentLoaded', () => {
+// An install that did not take says so here, at the top of the window, instead of vanishing.
+if (window.memoraDesktop && typeof window.memoraDesktop.onUpdateResult === 'function') {
+  window.memoraDesktop.onUpdateResult((message) => {
+    const banner = $('updateBanner');
+    if (!banner || !message) return;
+    banner.textContent = message;
+    banner.classList.remove('hidden');
+  });
+}
 $('ctrlUpdateLater').onclick = () => {
   $('ctrlUpdateModal').classList.add('hidden');
   $('ctrlUpdateNow').classList.remove('hidden');

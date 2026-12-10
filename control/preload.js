@@ -10,5 +10,10 @@ window.memoraDesktop = {
     appVersion: () => ipcRenderer.invoke('memora:version'),
     deviceInfo: () => ipcRenderer.invoke('memora:device-info'),
     discover: (saved) => ipcRenderer.invoke('memora:discover', saved),
-    probe: (url) => ipcRenderer.invoke('memora:probe', url)
+    probe: (url) => ipcRenderer.invoke('memora:probe', url),
+    onUpdateResult: (cb) => {
+        ipcRenderer.on('memora:update-result', (event, message) => {
+            try { cb(String(message || '')); } catch (err) {}
+        });
+    }
 };
