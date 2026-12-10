@@ -595,7 +595,9 @@ function runInstaller(downloaded, version) {
     const lines = [
         '@echo off',
         'timeout /t 3 /nobreak >nul',
-        `start "" /wait "${downloaded}" /S`,
+        // PowerShell waits for the whole process tree, which cmd's start /wait does not do
+        // when the setup raises an elevation prompt.
+        `powershell -NoProfile -WindowStyle Hidden -Command "Start-Process -FilePath '${downloaded}' -ArgumentList '/S' -Wait"`,
         'set RC=%ERRORLEVEL%',
         `>"${rcFile}" echo %RC%`,
         // Let the installer finish writing before anything is started.
@@ -616,11 +618,12 @@ let lastUpdateMessage = '';
 function reportLastUpdate() {
     const state = readUpdateState();
     if (!state || state.phase !== 'installing') return;
-    clearUpdateState();
+    const wanted = String(state.version || '');
+    if (wanted && !newer(wanted, APP_VERSION)) { clearUpdateState(); return; } // it landed
+    if (state.shown) return; // he has already been told once; the note stays until a build arrives
     let rc = '';
     try { rc = String(fs.readFileSync(String(state.rcFile || ''), 'utf8')).trim(); } catch (err) {}
-    const wanted = String(state.version || '');
-    if (wanted && !newer(wanted, APP_VERSION)) return; // it landed
+    writeUpdateState(Object.assign({}, state, { shown: true }));
     const why = rc && rc !== '0' ? `التثبيت رجع بكود ${rc}.` : 'التثبيت ماخلّصش.';
     lastUpdateMessage = `التحديث لـ v${wanted || '?'} ماحصلش. ${why} إنت لسه على v${APP_VERSION}. دوس «تحديث» وجرّب تاني.`;
 }
