@@ -22,6 +22,10 @@ jobs:
           [ -d $ANDROID_HOME/platforms/android-34 ] || yes | sdkmanager "platforms;android-34" >/dev/null
           mkdir -p app/www app/keystore
           cp -r index.html app.js index.css manifest.json favicon.png favicon-round.png logo.png boot.js memora-bridge.js vendor app/www/
+          # The version the phone reads out of the page must be the one in version.json, always.
+          VN0=$(node -p "require('./version.json').version")
+          sed -i -E "s/window\.MEMORA_APP_VERSION = \"[^\"]*\"/window.MEMORA_APP_VERSION = \"$VN0\"/" app/www/index.html
+          grep -q "MEMORA_APP_VERSION = \"$VN0\"" app/www/index.html
           test -f app/www/boot.js && test -f app/www/vendor/leaflet/leaflet.js && test -f app/www/memora-bridge.js
           echo '{"appId":"com.seif796.memora","appName":"Memora","webDir":"www","android":{"allowMixedContent":true},"server":{"androidScheme":"https","cleartext":true}}' > app/capacitor.config.json
           cd app

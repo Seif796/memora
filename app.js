@@ -1541,9 +1541,22 @@ async function fetchBundleFiles(tag, version) {
     const html = await fetchTextSmart(base + 'index.html');
     if (!html.text || html.text.length < 200) throw new Error('ملفات التحديث مش موجودة على جيتهاب');
     // The tag must really carry this version, or we would be installing someone else's files.
+    // version.json is bumped with every release and is the honest check. The stamp inside
+    // index.html is not: a release that forgets to touch it made 2.6.17 impossible to install
+    // on a 2.6.16 phone. So it is read when version.json cannot be, and otherwise corrected
+    // here so the chip and the card cannot disagree after the reload.
+    let tagVersion = '';
+    try {
+        const meta = await fetchTextSmart(base + 'version.json');
+        tagVersion = normalizeVersion((JSON.parse(meta.text) || {}).version);
+    } catch (err) {}
     const stamp = new RegExp(`MEMORA_APP_VERSION = "${version.replace(/\./g, '\\.')}"`);
-    if (!stamp.test(html.text)) throw new Error('نسخة الملفات مش مطابقة للتحديث');
-    files['index.html'] = html.text;
+    if (tagVersion) {
+        if (tagVersion !== normalizeVersion(version)) throw new Error('نسخة الملفات مش مطابقة للتحديث');
+    } else if (!stamp.test(html.text)) {
+        throw new Error('نسخة الملفات مش مطابقة للتحديث');
+    }
+    files['index.html'] = html.text.replace(/window\.MEMORA_APP_VERSION = "[^"]*"/, `window.MEMORA_APP_VERSION = "${version}"`);
 
     const htmlSize = html.text.length;
     setProgress(10);

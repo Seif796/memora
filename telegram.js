@@ -216,6 +216,13 @@ function getDeviceApprovalStatus(requestId) {
     return entry.status;
 }
 
+// The laptop's way in: the bot shows one button, and tapping it is what hands over the four
+// digits. The server owns the codes, so it registers the provider here.
+let pairCodeProvider = null;
+function setPairCodeProvider(fn) {
+    pairCodeProvider = typeof fn === 'function' ? fn : null;
+}
+
 async function handleBotCommands() {
     if (!getBotToken() || isPolling) return;
     isPolling = true;
@@ -387,6 +394,22 @@ async function handleBotCommands() {
                                 message_id: cb.message.message_id,
                                 text
                             }).catch(() => {});
+                        }
+                    } else if (action === 'paircode' && value) {
+                        const answer = pairCodeProvider ? await pairCodeProvider(value).catch(() => null) : null;
+                        if (!answer || !answer.ok) {
+                            await tgRequest('answerCallbackQuery', {
+                                callback_query_id: cb.id,
+                                text: (answer && answer.error) || 'مش قادر أطلع الكود دلوقتي. جرّب «إنفيت» تاني من اللابتوب.'
+                            }).catch(() => {});
+                        } else {
+                            await tgRequest('answerCallbackQuery', { callback_query_id: cb.id, text: 'بعتّلك الكود.' }).catch(() => {});
+                            const chatId = cb.message && cb.message.chat ? String(cb.message.chat.id) : '';
+                            await sendTelegramMessage(
+                                'كود دخول Memora Control: ' + answer.code +
+                                '\nصالح ٥ دقايق ومرة واحدة. اكتبه في شاشة الانتظار على اللابتوب.',
+                                chatId || undefined
+                            ).catch(() => {});
                         }
                     } else if (action === 'menu' && value) {
                         await tgRequest('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
@@ -1275,6 +1298,7 @@ module.exports = {
     githubUpdate: { fetchGithubApk, fetchGithubRelease, publishApk, currentPublishedVersion, normalizeVersion },
     runTextCommand,
     initTelegramBot,
+    setPairCodeProvider,
     sendTelegramMessage,
     sendDeviceApprovalRequest,
     getDeviceApprovalStatus,

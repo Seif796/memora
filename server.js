@@ -71,6 +71,7 @@ loadEnv();
 // no-op (his phone only worked because Secert/chat-id.txt was already there).
 const {
     initTelegramBot,
+    setPairCodeProvider,
     sendTelegramMessage,
     sendDeviceApprovalRequest,
     getReceiveSource,
@@ -1440,14 +1441,20 @@ function mergeDb(local, remote) {
                 return sendJson(res, 429, { error: 'طلبت كود كتير في آخر ساعة. استنى شوية وجرّب تاني.' });
             }
             const code = String(Math.floor(1000 + Math.random() * 9000));
-            data.pairCodes.push({ code, deviceId, createdMs: now, expiresMs: now + 5 * 60 * 1000, usedMs: 0 });
+            const token = Math.random().toString(36).slice(2, 10);
+            data.pairCodes.push({ code, deviceId, token, createdMs: now, expiresMs: now + 5 * 60 * 1000, usedMs: 0 });
             data.pairCodes = data.pairCodes.filter((c) => c.createdMs > hourAgo);
             saveAndSync(data);
             let sent = null;
             try {
+                // The code itself is not in this message: one tap on the button is what hands it
+                // over, so he never has to hunt for it in the chat.
                 sent = await sendTelegramMessage(
-                    'كود دخول Memora Control: ' + code +
-                    '\nصالح ٥ دقايق ومرة واحدة. اكتبه في شاشة الانتظار على اللابتوب.'
+                    'فيه لابتوب بيطلب يدخل Memora Control' +
+                    (device.name ? '\n' + device.name : '') +
+                    '\nدوس الزرار وهبعتلك الكود اللي تكتبه في شاشة الانتظار.',
+                    undefined,
+                    { reply_markup: { inline_keyboard: [[{ text: 'هات كود الدخول', callback_data: 'paircode:' + token }]] } }
                 );
             } catch (err) {
                 sent = null;
@@ -1464,6 +1471,27 @@ function mergeDb(local, remote) {
             return sendJson(res, 400, { error: err.message });
         }
     }
+
+    // Tapping the bot's button asks here: a live code is handed back as it is, and an expired
+    // one is replaced with a fresh code for the same laptop.
+    setPairCodeProvider(async (token) => {
+        const wanted = String(token || '');
+        if (!wanted) return { ok: false, error: 'الطلب ده مش موجود.' };
+        const data = db.readDb();
+        const list = Array.isArray(data.pairCodes) ? data.pairCodes : [];
+        const now = Date.now();
+        const entry = list.find((c) => c.token === wanted);
+        if (!entry) return { ok: false, error: 'الطلب ده مش موجود. اعمل «إنفيت» تاني من اللابتوب.' };
+        if (!entry.usedMs && entry.expiresMs > now) return { ok: true, code: entry.code };
+        const code = String(Math.floor(1000 + Math.random() * 9000));
+        const fresh = { code, deviceId: entry.deviceId, token: entry.token, createdMs: now, expiresMs: now + 5 * 60 * 1000, usedMs: 0 };
+        data.pairCodes = list.filter((c) => c.token !== wanted);
+        data.pairCodes.push(fresh);
+        data.pairCodes = data.pairCodes.filter((c) => c.createdMs > now - 3600000);
+        saveAndSync(data);
+        logEvent('pair-code-issue', null, entry.deviceId);
+        return { ok: true, code };
+    });
 
     if (req.method === 'POST' && pathname === '/api/device/pair/claim') {
         try {
