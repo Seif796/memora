@@ -24,6 +24,9 @@ function readDb() {
             // Laptops he let in, and the ones he refused for good.
             devices: Array.isArray(parsed.devices) ? parsed.devices : [],
             blockedDevices: Array.isArray(parsed.blockedDevices) ? parsed.blockedDevices : [],
+            // Pairing codes for the laptop's way in when the phone shows nothing.
+            pairCodes: Array.isArray(parsed.pairCodes) ? parsed.pairCodes : [],
+            pairTries: Array.isArray(parsed.pairTries) ? parsed.pairTries : [],
             ownerCredential: parsed.ownerCredential || null
         };
     } catch {
@@ -39,6 +42,8 @@ function writeDb(data) {
         tasks: data.tasks || [],
         devices: Array.isArray(data.devices) ? data.devices : [],
         blockedDevices: Array.isArray(data.blockedDevices) ? data.blockedDevices : [],
+        pairCodes: Array.isArray(data.pairCodes) ? data.pairCodes : [],
+        pairTries: Array.isArray(data.pairTries) ? data.pairTries : [],
         ownerCredential: data.ownerCredential || null
     };
 

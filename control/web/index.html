@@ -160,8 +160,17 @@
     <ul class="list" id="gateAttempts"></ul>
     <div class="row" style="gap:8px;margin-top:14px">
       <button type="button" class="btn primary" id="gateRetry" style="flex:1">دوّر تاني</button>
+      <button type="button" class="btn" id="gateInvite" style="flex:1">إنفيت</button>
       <button type="button" class="btn" id="gateUpdate" style="flex:1">تحديث</button>
     </div>
+    <div class="field hidden" id="gatePairBox" style="margin-top:12px">
+      <label for="gatePairCode">الكود اللي وصلك على تيليجرام</label>
+      <div class="row">
+        <input id="gatePairCode" dir="ltr" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="٤ أرقام">
+        <button type="button" class="btn primary" id="gatePairSend">ادخل</button>
+      </div>
+    </div>
+    <p class="msg" id="gatePairMsg"></p>
     <p class="msg" id="gateUpdateMsg"></p>
     <p class="msg" id="gateServer" dir="ltr" style="margin-top:8px;font-size:10.5px;color:#4f5a68"></p>
   </div>
@@ -1373,6 +1382,76 @@ async function gateCheckUpdate(tap) {
   }
 }
 $('gateUpdate').onclick = () => gateCheckUpdate(true);
+
+// The way in when the phone app shows nothing: the bot sends him four digits and he types
+// them here. The code is only ever on his Telegram, and only works for this laptop.
+async function pairPost(path, payload) {
+  if (!S.server) throw new Error('لسه مش متوصل بالسيرفر. استنى لحد ما يلاقي الموبايل وجرّب تاني.');
+  let res;
+  try {
+    res = await fetch(S.server.replace(/\/+$/, '') + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  } catch (err) {
+    throw new Error('مش قادر أوصل للسيرفر. اتأكد إن ميمورا شغالة على الموبايل.');
+  }
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch (e) { data = {}; }
+  if (!res.ok) throw new Error(data.error || ('مش قادر. (' + res.status + ')'));
+  return data;
+}
+
+$('gateInvite').onclick = async () => {
+  const msg = $('gatePairMsg');
+  const put = (text, cls) => { msg.className = 'msg ' + (cls || ''); msg.textContent = text; };
+  const info = await deviceInfo();
+  put('بنطلب كود من السيرفر…', '');
+  try {
+    await pairPost('/api/device/pair/request', {
+      deviceId: deviceId(),
+      deviceName: deviceName(),
+      host: String(info.host || ''),
+      deviceUser: String(info.user || ''),
+      ip: String(info.ip || '')
+    });
+    $('gatePairBox').classList.remove('hidden');
+    $('gatePairCode').value = '';
+    $('gatePairCode').focus();
+    put('بعتنا كود على تيليجرام. اكتبه هنا.', 'ok');
+  } catch (err) {
+    $('gatePairBox').classList.add('hidden');
+    put((err && err.message) || 'مش قادر أبعت الكود.', 'err');
+  }
+};
+
+async function claimPair() {
+  const msg = $('gatePairMsg');
+  const put = (text, cls) => { msg.className = 'msg ' + (cls || ''); msg.textContent = text; };
+  const code = ($('gatePairCode').value || '').replace(/[^0-9]/g, '');
+  if (code.length < 4) return put('اكتب الأربع أرقام اللي وصلك على تيليجرام.', 'err');
+  const btn = $('gatePairSend');
+  btn.disabled = true;
+  put('بنتأكد من الكود…', '');
+  try {
+    await pairPost('/api/device/pair/claim', { deviceId: deviceId(), code });
+    put('تمام. اللابتوب بيدخل…', 'ok');
+    $('gatePairBox').classList.add('hidden');
+    setGateHead('waiting');
+    setGateState('بنستنى…', '');
+    await registerDevice();
+  } catch (err) {
+    put((err && err.message) || 'الكود مش صح.', 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+$('gatePairSend').onclick = claimPair;
+$('gatePairCode').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); claimPair(); }
+});
 
 // A new build marks itself on the logo. The pill carries the version; one tap clears it, and
 // the next version brings it back because what is stored is the version he dismissed.

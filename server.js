@@ -1399,6 +1399,122 @@ function mergeDb(local, remote) {
         return sendJson(res, 200, { status: 'approved' });
     }
 
+    // ---- Pairing code: the way in when the phone app shows nothing ----------------
+    // The laptop asks, the bot sends him four digits, he types them on the laptop. The code
+    // alone opens nothing: it only works together with the device that asked for it, it dies
+    // after five minutes, it works once, and it is never shown on the laptop.
+    if (req.method === 'POST' && pathname === '/api/device/pair/request') {
+        try {
+            const body = await readBody(req);
+            const deviceId = String(body.deviceId || '').trim().slice(0, 80);
+            if (!deviceId) return sendJson(res, 400, { error: 'deviceId مطلوب' });
+            const data = db.readDb();
+            if (!Array.isArray(data.blockedDevices)) data.blockedDevices = [];
+            if (data.blockedDevices.includes(deviceId)) {
+                return sendJson(res, 403, { error: 'الجهاز ده مرفوض، مش هيدخل.', blocked: true });
+            }
+            if (!Array.isArray(data.devices)) data.devices = [];
+            let device = data.devices.find((d) => d.deviceId === deviceId);
+            if (device && device.status === 'approved') return sendJson(res, 200, { ok: true, already: true });
+            if (!device) {
+                device = {
+                    deviceId,
+                    name: String(body.deviceName || 'لابتوب').slice(0, 80),
+                    host: String(body.host || '').slice(0, 80),
+                    user: String(body.deviceUser || '').slice(0, 80),
+                    ip: String(body.ip || '').slice(0, 60),
+                    status: 'pending',
+                    createdAt: new Date().toISOString()
+                };
+                data.devices.push(device);
+            }
+            if (!Array.isArray(data.pairCodes)) data.pairCodes = [];
+            const now = Date.now();
+            // One code a minute, five an hour: a four digit code must never be guessable by
+            // asking again and again.
+            if (data.pairCodes.some((c) => c.deviceId === deviceId && now - c.createdMs < 60000)) {
+                return sendJson(res, 429, { error: 'بعتنالك كود دلوقتي. استنى دقيقة قبل ما تطلب تاني.' });
+            }
+            const hourAgo = now - 3600000;
+            if (data.pairCodes.filter((c) => c.deviceId === deviceId && c.createdMs > hourAgo).length >= 5) {
+                return sendJson(res, 429, { error: 'طلبت كود كتير في آخر ساعة. استنى شوية وجرّب تاني.' });
+            }
+            const code = String(Math.floor(1000 + Math.random() * 9000));
+            data.pairCodes.push({ code, deviceId, createdMs: now, expiresMs: now + 5 * 60 * 1000, usedMs: 0 });
+            data.pairCodes = data.pairCodes.filter((c) => c.createdMs > hourAgo);
+            saveAndSync(data);
+            let sent = null;
+            try {
+                sent = await sendTelegramMessage(
+                    'كود دخول Memora Control: ' + code +
+                    '\nصالح ٥ دقايق ومرة واحدة. اكتبه في شاشة الانتظار على اللابتوب.'
+                );
+            } catch (err) {
+                sent = null;
+            }
+            if (!sent) {
+                const again = db.readDb();
+                again.pairCodes = (again.pairCodes || []).filter((c) => !(c.deviceId === deviceId && c.code === code));
+                saveAndSync(again);
+                return sendJson(res, 503, { error: 'البوت مش متوصل، فمش قادر أبعت الكود على تيليجرام. وصّل البوت من الإعدادات وجرّب تاني.' });
+            }
+            logEvent('pair-code-issue', null, deviceId);
+            return sendJson(res, 200, { ok: true, sent: true });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/device/pair/claim') {
+        try {
+            const body = await readBody(req);
+            const deviceId = String(body.deviceId || '').trim().slice(0, 80);
+            const code = String(body.code || '').replace(/[^0-9]/g, '').slice(0, 8);
+            if (!deviceId || !code) return sendJson(res, 400, { error: 'اكتب الكود اللي وصلك على تيليجرام.' });
+            const data = db.readDb();
+            if (!Array.isArray(data.pairTries)) data.pairTries = [];
+            const now = Date.now();
+            const recentTries = data.pairTries.filter((t) => t.deviceId === deviceId && now - t.ms < 5 * 60000);
+            if (recentTries.length >= 10) {
+                return sendJson(res, 429, { error: 'جرّبت كتير. استنى ٥ دقايق واطلب كود جديد.' });
+            }
+            data.pairTries.push({ deviceId, ms: now });
+            data.pairTries = data.pairTries.filter((t) => now - t.ms < 3600000);
+            const list = Array.isArray(data.pairCodes) ? data.pairCodes : [];
+            const entry = list.find((c) => c.code === code && c.deviceId === deviceId);
+            if (!entry) {
+                saveAndSync(data);
+                return sendJson(res, 403, { error: 'الكود مش صح.' });
+            }
+            if (entry.usedMs) {
+                saveAndSync(data);
+                return sendJson(res, 403, { error: 'الكود ده اتستخدم خلاص. اطلب كود جديد.' });
+            }
+            if (entry.expiresMs < now) {
+                saveAndSync(data);
+                return sendJson(res, 403, { error: 'الكود خلص. اطلب كود جديد.' });
+            }
+            const device = (data.devices || []).find((d) => d.deviceId === deviceId);
+            if (!device) {
+                saveAndSync(data);
+                return sendJson(res, 404, { error: 'الجهاز مش موجود. اطلب كود جديد.' });
+            }
+            entry.usedMs = now;
+            const token = crypto.randomBytes(24).toString('hex');
+            device.status = 'approved';
+            device.email = getOwnerEmail() || '';
+            device.approvedAt = new Date().toISOString();
+            device.token = token;
+            device.tokenClaimed = false;
+            data.sessions.push({ token, userId: null, deviceId, createdAt: new Date().toISOString() });
+            saveAndSync(data);
+            logEvent('pair-code-use', null, deviceId);
+            return sendJson(res, 200, { ok: true });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
     if (req.method === 'POST' && pathname === '/api/auth/signup') {
         try {
             const body = await readBody(req);
