@@ -3822,36 +3822,44 @@ async function loadBlockedDevices() {
 })();
 
 /* ---------------------------------------------------------------
-   The little Seif in the corner. Decoration: he reads nothing from the
-   app and changes nothing in it. Frames are the pet app's art, cut to a
-   bust (head and shoulders, legs left off) and framed in a white badge,
-   so he looks the same in both places.
+   Coding, the little one in the corner. Decoration: he reads nothing from
+   the app and changes nothing in it. The frames are the Family pet app's
+   art, cut at the waist so the laptop and his hands fill the white badge
+   and the legs are left off.
    --------------------------------------------------------------- */
 (function cornerMascot() {
     const box = document.getElementById('corner-mascot');
     const img = document.getElementById('corner-mascot-img');
     if (!box || !img) return;
 
-    const IDLE_FRAME_MS = 500;
-    const LAUGH_FRAME_MS = 400;
+    const TYPE_FRAME_MS = 300;
+    const THINK_PAUSE_MS = 1500;
+    const REACTION_FRAME_MS = 400;
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     // The pet app's frames, inlined so the corner works however the page was loaded: the
     // APK, an interface bundle downloaded by boot.js, or the page served from the phone.
     const FRAMES = {
-        idle_0: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHwAAACACAYAAADJTg3cAAADEUlEQVR42u3dvWsUQRjH8UTEWFgFTYwvIORAxMLeyiKIjX+CoFYXEASLVJapUgiC4FUq+E+IpLCytxAREhDfYoJYJzZaWO0I2YwzO/vi59std9mbnS/P/O7Z3exNT/WMcwtzv7o0ng9bO9N9mr9DU/ivIJxwDJnW8yc1k4/OHCk63t29n73OfBVuSQfhkOFNZXbpTG4780tnugq3pINwyPCmMvvk8dl99/ft+4+iE5R7PG1nugq3pINwyHB9dj/7dBVuSQfhkOEyu5+ZrsIt6SAcg+Fw7h3K7Lzzl3oPnQq3pINwEA7CQTgIx7D78KZ5sXa7U+O5tvJEhYNwEI42yH49PPVcetcyuu2MD8+lux4OwkE4uprhXcv8tvtsGQ5LOghHqQwPqcv0ofXdqd8B3JcOSzoIxwFJvh4eZkrqs1Ov3ptEvf/lg3GjE9T0eMLvMFfuTrJmtgq3pINwyPB/7cNTef9pu7J9/ux8qxNWejzh/OrDQTgIR64MD3n1MG9f3HZmp44n9lpBOH9hX67CQTgIB+GEg3AQDn14TnJf3976ur3v6wun5ouOR4WDcBCOrmZ4eO4397n1oZP73LkKt6SDcAyW4r9bljvTJ4/WK9vjO0ud2l9qZrsvHYSDcJTqw2P/1+zLTvX3t0/PzUZ9XpixYQbHkprZqcfj98NBOAhHW31423151yndd6twSzoIhz48V2aHTN4eq2xfP/ExqY9tmtg+Ozy+2PlzLh2Eg3CU6sPDDLq/9jhpf0szb5IytOmMDlnfu5T0+asry4325Srckg7CoQ8vRdjHji+mZXDd67GZHY5vNFLhIByEQ4b/ycTFoM+tvr6xsRmV8ekZvdirzFbhlnQQDhk+lIyv+/u/X1fhIByEg3AQDsJBOPrbh4f3qIWE94TV9dGppO6/ro+PPV4VDsJBOLqS4XUZVvv+UVrGpZ5LL328qyochINwEA7CQTjhGDKde1567nPLpfvw2L7c89JhSQfh6EqGx2Z6LGcuXK5s37x1o+iEPXv6vLL9+d3rrPv3rFUQDsJxQH4DO5gCdB/jNxYAAAAASUVORK5CYII=',
-        idle_1: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHwAAACACAYAAADJTg3cAAADDklEQVR42u3dvWsUQRjH8VPEWFgFTYwvIORAxMLeyiKIjX+CoFYnCIJFKstUKQRB8CoV/CdEUljZW4gICYhvMUGsjY0WVjuBbMaZnX3x8+2WvWxm55tnfvfsXvZGIwAA0EcO9G3AZxfmfndpPB82t3s1hwf9zf9fEE44ZHiHM/nIzOGi4/2586vXma/CLekgHDK8qcwuncltZ37pTFfhlnQQDhneVGafODa75/G+ff9RdIJyj6ftTFfhlnQQDhmuz+5nn67CLekgHDJcZvcz01W4JR2EYzAcyn1AmZ13/lI/Q6fCLekgHISDcBAOwjHsPrxpXqze6tR4ri4/UeEgHISjDbLfD0+9lt61jG4748Nr6e6Hg3AQjq5meNcyv+0+W4bDkg7CUSrDQ+oyfWh9d+p7AJ9LhyUdhGOfJN8PDzMl9dmpV+5No17/8sGk0Qlqejzhe5jLd6dZM1uFW9JBOGT4v/bhqbz/tFXZPndmvtUJKz2ecH714SAchCNXhoe8epi3L247s1PHE3uvIJy/sC9X4SAchINwwkE4CIc+PCe5729vft3ac//Cyfmi41HhIByEo6sZHl77zX1tfejkvnauwi3pIByDpfj3luXO9Omjtcr25M5Sp46Xmtk+lw7CQThK9eGx/2v2Zbv6/dun5majfl+YsWEGx5Ka2ann4/vDQTgIR1t9eNt9edcp3XercEs6CIc+PFdmh0zfHq1sXzv+MamPbZrYPjs8v9j5cy0dhINwlOrDwwy6v/o46XhLM2+SMrTpjA5Z27mY9PtXlm832percEs6CIc+vBRhHzu5kJbBdftjMzsc33iswkE4CIcM/5uJi0GfW92/vr4RlfHpGb3Yq8xW4ZZ0EA4ZPpSMr/v53ftVOAgH4ZDho9Hu+9sh4f3kugxOJfX4de8BYs9XhYNwEI6uZHhdhtW+fpyWcal9eOnzXVHhIByEg3AQDsIJx5Dp3LNWc19bLt2Hx/blnrUKSzoIR1cyPDbTYzl9/lJl+8bN60Un7NnT55Xtz+9eZz2+57SBcBCOffIHRDYCbLHseV0AAAAASUVORK5CYII=',
-        blink: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHwAAACACAYAAADJTg3cAAAC8ElEQVR42u3dMWsUQRjG8VPEWFgFjSZaCLlGLOytLILY+BEEtTpBECxSWaZKIQiCV6nglxBJYWVvITYRRNTEINbGRgttbg6zGWd2dvby+3fH3u7NzpP3fe6ZvewOBgAAoI8c6tuAzy0u/KppPB+2dno1h4f9zR8sCE5w8PCKPfnY3NGi4/2x+7PXnq/CtXQQHDy8Lc8u7clde35pT1fhWjoIDh7elmefPjG/5/G2v30vOkG5x9O1p6twLR0EBw+Xs/uZ01W4lg6Cg4fz7H56ugrX0kFwzAxHch+QZ+edv9Tf0KlwLR0EB8FBcBAcBMds5/C2ebF+q6rxXF19osJBcBAcXZD9enjqWnptHt21x4dr6a6Hg+AgOGr18No8v+uczcOhpYPgKOXhIU2ePmu5O/U7gN+lQ0sHwbFPkq+Hh55S2/3Mayf8DnP57jirZ6twLR0EBw//3xyOvPMrh4PgIDj+kn0t/dXDUdLxrtwbR73/5YNRqxPU9Xhy53IVrqWD4JDD26JtT+77eFQ4CA6Co1YPz83Wl697bl9cOqXCQXAQHDx8ML32m7q2ftAI50+Fg+AgOP5B8eeW8fQ4z/a7dBAcBEepHB77v2afdyafv31mYT7p88ePNpL2H91ZSdo/9Xw8PxwEB8HRVQ6Xy+vK3SpcSwfBIYfn8uyp3Pz2+MTrayc/Zs3luYnN2eH5xc6ftXQQHARHqRweetD99cdJx1uZe5PkoW17dMjG7sWkz19bvd1qLlfhWjoIDjm8FGGOHV1I8+Cm7bGeHY5vOFThIDgIDh7+xxOXg5w7uX1z832Ux6d79HKvPFuFa+kgOHj4rHh80/7T21U4CA6Cg4cPBtPXt0PC68lNHpxK6vGbvgPEnq8KB8FBcNTi4U0e1vj+YZrHpebw0ue7psJBcBAcBAfBQXCCY5ap7l6rudeWS+fw2FzuXqvQ0kFw1OLhsZ4ey9nzlyZe37h5veiEPXv6fOL1p3evsx7ffdpAcBAc++Q35k71MSsPJ8YAAAAASUVORK5CYII=',
-        happy_0: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHwAAACACAYAAADJTg3cAAADUElEQVR42u3dsUsXYRzHcQ1JhyYp04oIdImG1sihBomWNtegmiyEoEAIGoXAIQiinCpo9Q+IcKjBcG2IFoWQSpNo1ghsqOUe63cez91z9ztf7+04PZ+7D9/n/fs+d96vt6fLODUytNOk8Xxa3+ztput3oAf7CoELHG2mdv/EOnmg/2DS8W5t/+xq56twUzoEDg6vytmpnVy381M7XYWb0iFwcHhVzh4+PNjxeBvffyS9QGWPp26nq3BTOgQODtdnd2efrsJN6RA4OJyzu9PpKtyUDoGjNfSVfUDOLvf6xT5Dp8JN6RA4BA6BQ+AQONrdh1fNq7kbjRrP5ZlnKhwCh8BRB6XfD49dS2+ao+t2fLiW7n44BA6Bo6kOb5rz6+6zQ4cvj09mtocXnmQy3Ji8tdNpvwo3pUPg4PD/OTwkz+lt67tjPwPkOVuFQ+AQOP4SfT88XNtt2vvMm074Gebi7XkVDoFD4Eji8KqdfelO1mmvH07VesFSj+fc0kJUX24t3ZQOgaO1lL6W/uZRnNPyHJnaoXWPJ+zLw3WPvPvfKtyUDoGDw1M5HMUcrsIhcAh839LX9hNc//qt4/6RY0dVOAQOgYPD/9E3hn35wFrnP7l18ldXX9DY8/NMGwQOgWOPJP/esuW706U6fP7xYmb7wdulqPHfuzCe2Z6anqjU4XnO9r1lEDgEjlR9eN7/moUO+7KZ/f7t4z2DpTo4NasDm9nzGRqMun4qHAKHwJGqDy/al5f9DFzYlxelaN9dlNR9two3pUPg0IeX5exdzv1wKLN95chaVB9btYN3rRvkjC88v6LXz1o6BA6BI1UfHjro/tzTqONN9L+PcmjVjg5Z3D4b9fdnZ25W2percFM6BA59eCrCPnbqTJyD8/YXdXY4vrExFQ6BQ+Dg8D9OHA363Oz+lZXVQo6Pd/RoVzlbhZvSIXBweFscn/f7u/ercAgcAofAIXAIHAJH9/bh4TNqIeEzYXl9dCyxx8/r44uerwqHwCFwNMXheQ7L/fmxOMfFrqWnPt9ZFQ6BQ+AQOAQOgQscbSb5+9Lz3stW9tpy6j68aF/ufekwpUPgaIrDizq9KCdOn89sX7t+NekFe/H8ZWb788d3pR7fu1YhcAgce+Q3q5QdTEuO6BAAAAAASUVORK5CYII=',
-        happy_1: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHwAAACACAYAAADJTg3cAAADUElEQVR42u3dv2sUQRiH8YsEk8IqaPyJCEkjFjYWYgotgthoZSuoVYSAoBAQLANCCkEQTaWCbf4AkRSxiKS1EJsEJKjRINaJCFpos3Mmm3F25/bOz9Mtm2xm55t3nnv39vZaLQAA0I30dduAjx0c/tmk8bxfW++qOdzlf/7/QuACB4c32MmDA7uzjndj83tXO1+FW9IhcHB4Xc7O7eROOz+301W4JR0CB4fX5ewDe4e2Pd7nr9+yTlDV4+m001W4JR0CB4frs7uzT1fhlnQIHBzO2fWwcOpSYfv04lxhe2nscvE6wdyjPhUOgUPgHF6Fwzk7zdmplDldhVvSIXAIHAKHwCFw6MNjeDFzvVETeGHqSUf7ctfSIXAInMOb4vCmObrTjg+dHutsFW5Jh8DB4U3pw3M7v+o+O5bwvvXU+9RVuCUdAgeHb+XwkDKn91rfnfoaoO7PmqlwSzoEjp6hP/UAoVOa9jzzphO+hjl3c7ZSZ6twSzoEDg7/1z48lfO3ik57eX+ioxOWezzh/OrDIXAIHH+o/Fr6woM0p5U5MrdDOz2eqvtyFW5Jh8DB4XU5HBwOSzoEjh3R3+snuPbpy7b7Dx7ar8IhcAgcHP6XvjHsywdXt/+TG0d/dPWEpp5fOH8qHAKHwLEF2b+3bOn2ZKUOn304X9i+92oxafx3zo4Vticmx2t1eJmz3ZcOgUPgyNWHl33WLHTYx/Xi928fbg1V6uDcrAyuF89neChp/lQ4BA6BI1cfHtuXV30PXNiXxxLbd8eSu+9W4ZZ0CBz68Kqc3ebct3sK2xf3rSb1sXU7uO26Qcn4wvOLnT/X0iFwCBy5+vDQQXdnHicdb3zgTZJD63Z0yPzmyaS/Pz11o9a+XIVb0iFw6MNzEfaxEyfSHFy2P9bZ4fhGR1U4BA6Bg8N/O3Ek6HOL+5eXV6Icn+7oka5ytgq3pEPg4PBecXzZ77fvV+EQOAQODm+12t/fDgnfTy5zcCqpxy97DRB7viocAofA0RSHlzms9OdH0xyX2ofnPt9pFQ6BQ+AQOAQOgQscvUz2Z62WPdOl6mvLufvw2L7cs1ZhSYfA0RSHxzo9liPHzxS2r167knXCnj19Xtj+8O51pcf3nDYIHALHDvkF6qQa2w6KCNUAAAAASUVORK5CYII='
+        idle_0: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAACa0lEQVR42u3dMWsTYRgH8LY4i1OpS4cOxSFIByniJ+igHSI4dRZXQayLJdRFi6CjOHdQ0QzVwcFZpDiVDJKhFJcWJ+kXSBeXHJLycp73Pm9+vy1c7pq0/z7P0/cu15kZAAAAAACgZLPR38DFSwujNr/+6e+T0N/DOb8D000ABAAzQCDLqxujnF/fcH93VgVAABAAArgQ7e/8haWVrF/vyfDLKNI6gQqgBSAAmAGiONp/X2v/zo31idsHX/dUAAQAAcAMUKDzevzip+djj3/efKACIAAIAAKAACAACAClyP76tbav+6/L9QBoAQgAmQp3LuDpj+Oxx3fnx7e//jV5/1e9ZxO33+ttJh3/0ZXLKgACgABgBmhBas8/evNy8g6VGaB6/PNmCBUAAUAACMK5gIY5F4AWgABgBmhmJvi83R3bvtzpJB1vOBgk7V99/tpWP1TPVwEQAASAP8KdC/hLj01aJ6j28NSZIHrPVwEQAASAqOsAqesEh/2tWsdb6m4X1fNVAAQAASDKDOB6ABUAAUAAaES4cwHrGw+zfn17uzsqAAKAAGAG+A8+vHvS6te/feexCoAAIACYATJw6+DFPz3ex6v3VQAEAAHADBDA9/63pOcf996qAAgAAoAZoADXutfTdkh8fmnrAiqAFoAAYAYoRelr9yoAAoAAEGUGaPqzfblfk1f3/Tf92UIVQAtAAJhajX92PfWePdV78pQm9f2bAdACEAAEAAFAABAAIq0DpK4T5H4PoLqq9xBq+z6CKoAWgAAwtbK7JvBweOCnogIgAAgAU7AOkLpOEI3/F4AWgAAAAAAAAADQgjPMHYtz6ocBOwAAAABJRU5ErkJggg==',
+        idle_1: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAACU0lEQVR42u3coU/cYBgHYCDTBEXATCDIxIVMTewvmGAISDaDXrAkhM2MXJjZyJJNLmgEWwABiAk0AklOkBOEzECmFv6Bw8xcsxz70pR+b+953KW018KP932v7XVkBAAAAAAAAABomtHoBzA+MdWr8/1v/9yE/h2O+R8YbgIgAJgBApl9ttzLef+6ZzujKgACgAAQwKNon/OnZp5mvb833ZNepPMEKoAWgABgBoji6myv1Pqt5wsDl3dOD1UABAABwAzQQPf1+MfHn/te/5pfUwEQAAQAAUAAEAAEgKbI/v61uu/7L8v9AGgBCACZCnct4OPFdd/rN5P9y7d/D17/W/vTwOUr7bdJ23/3ZFoFQAAQAMwANUjt+Ve7XwevUJgBitu/b4ZQARAABIAgXAuomGsBaAEIAGaAamaCn5uLfctnW62k7XU7naT1iz//YuMgVM9XARAABIC/wl0L+EePTTpPUOzhqTNB9J6vAiAACABRzwOknie4PNgotb2Zxc1G9XwVAAFAAIgyA7gfQAVAABAAKhHuWsDC8nrW+3e4s6UCIAAIAGaAB7D/40Ot77/06r0KgAAgAJgBMjDdfl3p9q/b31UABAABwAyQoab1aBUAAUAAMAP8n5fnX0qtfzS3qgIgAAgAZoCAhq2HqwAIAAJArjNA1d/ty/2evLLHX/V3C1UALQABYGhV/t311Gf2FJ/J0zSpx28GQAtAABAABAABQACIdB4g9TxB7s8AKqv4DKG6nyOoAmgBCABDK7t7Ai+75/4qKgACgAAAAAAAAABQzh1NgoWQFr/bjwAAAABJRU5ErkJggg==',
+        idle_2: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAACbklEQVR42u3dMWvUYBgH8FacxUnaxaFD6XCIg4j4CRy0wxXq0llcBdEulqMuKoKO4tzBlnpDdXBwFilO5Qa5oZQuLU7iFzgXlwuS8hJj3if5/bYjTe6u/fd5nr7JpTMzAAAAAABAm81GfwMXLs5Nmnz+Xz9PQ38Pz/kd6DYBEADMAIEsXl+b5Pz6xvtbsyoAAoAAEMD5aH/nzy1czfr1no4/TyKtE6gAWgACgBkgiqP93Ur7924ul24ffdlTARAABAAzQAud1eMvf3w59fj49kMVAAFAABAABAABQABoi+yvX2v6uv+qXA+AFoAAkKlw5wKefT+Zenzv0vT2tz/K938zeF66/f7gcdLx15fmVQAEAAHADNCA1J5/9O51+Q6FGaB4/LNmCBUAAUAACMK5gJo5F4AWgABgBqhnJvi02Z/avtjrJR1vPBol7V/8+lsbw1A9XwVAABAA/gh3LuAvPTZpnaDYw1Nngug9XwVAABAAoq4DpK4THA43Kh1vob/Zqp6vAiAACABRZgDXA6gACAACQC3CnQtYXnuU9evb23qhAiAACABmgP/g/c7TRp9/ZfWJCoAAIACYATJw5+BVpf0/XHmgAiAACABmgIC+Db9W2n9+cLd0+8lgWwVAABAAzAAZuta/8U+P1/Z1ARVAC0AAMAO0RdfW8lUABAABINcZoO7P9uV+TV7V91/3ZwtVAC0AAaCzav/seuo9e4r35Gmb1PdvBkALQAAQAAQAAUAAiLQOkLpOkPs9gKoq3kOo6fsIqgBaAAJAZ2V3TeDh+MBPRQVAABAAOrAOkLpOEI3/F4AWgAAAAAAAAADQgN/FSYvZfs1KIAAAAABJRU5ErkJggg==',
+        blink: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAACgUlEQVR42u3dMWsTcRgH4Ks4iZSOwaFDkEwZSocOzh0ySIcOTuIk4gdw7tDZj+BQpIODZCgOGYKjSBEJEhwyFHGQG4t0T+eL0uO4u9y9l+fZjp7J3fnr+775J70kCQAAAAAA0GVb0U9ge6e3bPL5/16noa/hPb8Dm00ABAAzQCCDg+fLNh/f4vJ8SwVAABAAArgf7XV+r7/X6uNNF9NlpHUCFUALQAAwA0Tx6/JjqX8/fHJ058/nXy5UAAQAAcAM0EF5PX7309vM9u+nb1QABAABQAAQAAQAAcA6QEO+v3uR2d5/+b7Q/rnSH9nHL3g8/eNTFQABQACIoPWfYV/9TODk9LjVxzs6GWe2fSYQLQABwDpANV7/3PW/pgIgAAgAGzgDfH623ejzL+bzzPZgOMxs9z+oAAgAAkAI4e4RlPfewGpPLtvT8/aPtvavAiAACABR1wH+02ML3TdwtYcXnQmi93wVAAFAAIi6DlB0neBqfFLq8VY/5x+956sACAACQNQZ4NHgsNXfF/BnMfVeAAKAABBBuO8LiHa8/jYQLQABYFNngKp7+OP9Uasv6Gwyr/T8654hVAAtAAHADLAue6Ni99+fTbL370+vZtnHuzjM7n80rff4Cz5f2fNVARAABICuzACVv+7O68EVzwh1zxgqAAKAAGAGWM/r+FXfxl/vvmBnNyoAAoAAYAbowDpB3gX5Zx3hzDoAAoAAYAbYBF1b+1cBEAAEAAFAABAAAUAAEAAEAAFg46z9vYDxqweF9u9PYl/gtp+vCqAFIACYAepS9jt+8txcp41ewIc7vbqvlwqAACAA1KH197aPdq/gpnu6CoAAIAAAAAAAAAAkSXILPI+X9Q1xgSIAAAAASUVORK5CYII=',
+        happy_0: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAChElEQVR42u3dIU8bYRgH8IOgloUgu4mJZmkQFQQxMY2oWBBoMrXwCRBTCBSCj4AgZHKpIBMV1ctClqVZKkgFWSbgJCH4zmCuLL1c7q537/X3cxeu7d3lz/O89971GkUAAAAAAECTrYS+A+sbrWmVn/9wHwd9DFf9Dyw3ARAAjAEC0nm3P63z9k2uvqyoAAgAAkAA1kI7z2+1t2q9vfFkOA1pnkAF0AIQAIwBQvHn6muu13ff7879+/j7pQqAACAAGAM0UFqPf/PtNLH898OhCoAAIAAIAAKAACAAmAeoyK+zj4nl7U8XmdZPFf9Ovn/G7WnvHasACAACQAhqfw971d/9y8s9gWgBCADmAcpxcn2Xaf3Pm68W+n4qAAKAAGAeoJh5gJv+UaXbMxmPE8udbjexPHstwDwAWgACgDFAOWOCwfHe3J6c1sNnzb4+bf3eUT+onq8CIAAIAE+Cuxbwnx6b6X6BtB7ftPN8FQABQABoyjxA1nmCvNcOmtbzVQAEAAEg1DHA685Orb8ncDsZuhaAACAAhCC43wsIbXvdE4gWgACwrGOAonv42+1erQ/oaDAudP/LHkOoAFoAAoAxwKJs9bI9f380SD6/P74ZJd/vcie5/u6w3O3P+Hl591cFQAAQAJoyBij8vDutBxc8Rih7jKECIAAIAMYAizmPn/Wz/2P+ATt/VAEQAAQAY4AGzBOkHZBn8wjn5gEQAAQAY4Bl0LS5fxUAAUAAEAAEAAEQAAQAAUAAEACWzsKvBfQPXmRavz0I+wDXfX9VAC0AAcAYoCx5f+MnzeN9XOkBfLnRKvt4qQAIAAJAGWr/bPvQnhVcdU9XARAABAAAAAAAAIAoiv4BxZKeqk8hDLQAAAAASUVORK5CYII=',
+        happy_1: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAACdUlEQVR42u3dv2sTYRgH8KY4iZSO0cEhlOCQoXRwcO6QQTp0cpBO4l8g0ilDJhH/BIcgDg6SoThkyCxSRIJkkAxFHOqNpXSPi8tFSXjJ/Xovn8929JLcvXz7vE/euyRbWwAAAAAAAABA3TRiP4Gd3ea8zNe/vkqiHsNt/wObTQAEAD1ARNoPn86rfHyz8/cNFQABQACIwK3Y3uc3W/uVPt5kNp7HtE6gApgCEAD0ALH4ef5xrcd3Hh0t/fv085kKgAAgAOgBamjVHH//05vU9q/HL1QABAABQAAQAAQAAcA6QEm+vT1JbR88exe0/0rJ9/TzBx5P67ivAiAACAAxqPw97GV/9m9d7gnEFIAAYB0gH69+/A7a//TB3UKfTwVAABAArANksw5wMeyVejyz6TS13e50UtuL1wKsA2AKQADQA+TTE4z6x0vn5EWvex+CXu9l/8nSHqDbG0Y156sACAACwF/RXQv4zxxb6P0Csc/5KgACgAAQ6zpA6DrButcOYlvbVwEQAASAuvYA99qHlf6cwOVs7FoAAoAAEIPofi8gtuN1TyCmAASATe0Bsp7D9w66lR7QyWia6fnn3UOoAKYABAA9QFH2u2Hfvz8Zpb+/P7mYpJ/v7DC9/9E43+MPfL11z1cFQAAQAOrSA2T+vnvVHJxxj5B3j6ECIAAIAHqAYt7HL/o6/LJ8wAY3KgACgACgB6jBOsGqAflnHWFgHQABQADQA2yCuq39qwAIAAKAACAACIAAIAAIAAKAALBxCr8WMHx+O2j/1ijuAa76+aoApgAEAD1AXvL+jZ+bq6TUAbyz28x7vFQABAABAAAAAAAAINQfMMmVIRyPqDgAAAAASUVORK5CYII='
     };
 
+    // He types: two keystrokes, the middle frame again, and every third pass he stops on
+    // the first frame for a moment, as if he were reading what he just wrote.
+    const TYPE_SEQ = ['idle_0', 'idle_1', 'idle_2', 'idle_1'];
+
+    let seqIndex = 0;
+    let passes = 0;
     let shown = 'idle_0';
-    let laughing = false;
+    let reacting = false;
     let idleTimer = null;
     let blinkTimer = null;
-    let laughTimer = null;
-    let laughStep = null;
+    let reactTimer = null;
+    let reactStep = null;
     let stepsLeft = 0;
 
     function show(name) {
@@ -3860,17 +3868,27 @@ async function loadBlockedDevices() {
         img.src = FRAMES[name];
     }
 
+    function stepIdle() {
+        idleTimer = null;
+        if (reduce || reacting || document.hidden) return;
+        seqIndex += 1;
+        if (seqIndex >= TYPE_SEQ.length) {
+            seqIndex = 0;
+            passes += 1;
+        }
+        show(TYPE_SEQ[seqIndex]);
+        const pause = seqIndex === 0 && passes % 3 === 0;
+        idleTimer = setTimeout(stepIdle, pause ? THINK_PAUSE_MS : TYPE_FRAME_MS);
+    }
+
     function startIdle() {
-        if (reduce || idleTimer) return;
-        idleTimer = setInterval(() => {
-            if (laughing || document.hidden) return;
-            show(shown === 'idle_0' ? 'idle_1' : 'idle_0');
-        }, IDLE_FRAME_MS);
+        if (reduce || idleTimer || reacting) return;
+        idleTimer = setTimeout(stepIdle, TYPE_FRAME_MS);
     }
 
     function stopIdle() {
         if (!idleTimer) return;
-        clearInterval(idleTimer);
+        clearTimeout(idleTimer);
         idleTimer = null;
     }
 
@@ -3878,71 +3896,70 @@ async function loadBlockedDevices() {
         if (reduce) return;
         clearTimeout(blinkTimer);
         blinkTimer = setTimeout(() => {
-            if (!laughing && !document.hidden) {
+            if (!reacting && !document.hidden) {
                 show('blink');
-                setTimeout(() => { if (!laughing) show('idle_0'); }, 320);
+                setTimeout(() => { if (!reacting) show(TYPE_SEQ[seqIndex]); }, 200);
             }
             scheduleBlink();
         }, 4000 + Math.random() * 6000);
     }
 
-    function scheduleLaugh() {
+    function scheduleReact() {
         if (reduce) return;
-        clearTimeout(laughTimer);
-        laughTimer = setTimeout(() => {
-            laugh();
-            scheduleLaugh();
+        clearTimeout(reactTimer);
+        reactTimer = setTimeout(() => {
+            react();
+            scheduleReact();
         }, 11000 + Math.random() * 11000);
     }
 
-    function laugh() {
+    function react() {
         if (document.hidden) return;
-        laughing = true;
+        reacting = true;
         stopIdle();
         clearTimeout(blinkTimer);
-        clearInterval(laughStep);
+        clearInterval(reactStep);
         box.classList.add('is-laughing');
         stepsLeft = reduce ? 2 : 6;
         show('happy_0');
-        laughStep = setInterval(() => {
+        reactStep = setInterval(() => {
             stepsLeft -= 1;
             if (stepsLeft <= 0) {
-                clearInterval(laughStep);
-                laughStep = null;
-                laughing = false;
+                clearInterval(reactStep);
+                reactStep = null;
+                reacting = false;
                 box.classList.remove('is-laughing');
-                show('idle_0');
+                show(TYPE_SEQ[seqIndex]);
                 startIdle();
                 scheduleBlink();
                 return;
             }
             show(shown === 'happy_0' ? 'happy_1' : 'happy_0');
-        }, LAUGH_FRAME_MS);
+        }, REACTION_FRAME_MS);
     }
 
     box.addEventListener('click', () => {
-        laugh();
-        scheduleLaugh();
+        react();
+        scheduleReact();
     });
 
-    // Small handle for anything else on the page that wants him to laugh.
-    window.memoraMascot = { laugh };
+    // Small handle for anything else on the page that wants a reaction out of him.
+    window.memoraMascot = { laugh: react, react: react };
 
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
             stopIdle();
             clearTimeout(blinkTimer);
-            clearTimeout(laughTimer);
+            clearTimeout(reactTimer);
             return;
         }
         startIdle();
         scheduleBlink();
-        scheduleLaugh();
-        laugh();
+        scheduleReact();
     });
 
     show('idle_0');
     startIdle();
     scheduleBlink();
-    scheduleLaugh();
+    scheduleReact();
 })();
