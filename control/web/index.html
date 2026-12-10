@@ -199,6 +199,9 @@
       </div>
     </div>
     <p class="msg err" id="lockedMsg">لو ده غلط، افتح الباب من السيرفر.</p>
+    <p class="msg" id="lockedHint">لو ده بالغلط: افتح تطبيق ميمورا على الموبايل، لوحة التحكم، «الأجهزة المرفوضة»، ودوس «افك الحظر» على اللابتوب ده. بعدها دوس «اطلب تاني» هنا.</p>
+    <button type="button" id="lockedRetry" class="btn-primary">اطلب تاني</button>
+    <p class="msg" id="lockedRetryMsg"></p>
   </div>
 </section>
 
@@ -1064,6 +1067,8 @@ function showLocked(message) {
   $('gate').classList.add('hidden');
   $('locked').classList.remove('hidden');
   if (message) $('lockedMsg').textContent = message;
+  const retryMsg = $('lockedRetryMsg');
+  if (retryMsg) retryMsg.textContent = '';
 }
 
 // Every address we tried, and why it did not answer, so the window never says a vague
@@ -1293,6 +1298,38 @@ async function registerDevice() {
   }
   if (!waitTimer) waitTimer = setInterval(pollApproval, 2000);
 }
+
+$('lockedRetry').onclick = async () => {
+  const msg = $('lockedRetryMsg');
+  msg.className = 'msg';
+  msg.textContent = 'بنطلب من الموبايل تاني…';
+  try {
+    const res = await fetch(S.server.replace(/\/+$/, '') + '/api/device/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: deviceId(), deviceName: deviceName() })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 403) {
+      msg.className = 'msg err';
+      msg.textContent = 'الموبايل لسه رافض. افتح لوحة التحكم على الموبايل وافك الحظر، وبعدها دوس «اطلب تاني».';
+      return;
+    }
+    if (!res.ok) {
+      msg.className = 'msg err';
+      msg.textContent = 'السيرفر مش راد. اتأكد إن ميمورا شغالة على الموبايل.';
+      return;
+    }
+    $('locked').classList.add('hidden');
+    showGate();
+    setGateState('بنستنى…', '');
+    $('gateNotice').textContent = 'بعتنا للموبايل. افتح تطبيق ميمورا، دوس «أنا هو»، واكتب بياناتك هناك.';
+    if (!waitTimer) waitTimer = setInterval(pollApproval, 2000);
+  } catch (err) {
+    msg.className = 'msg err';
+    msg.textContent = 'مش قادر أوصل للسيرفر. اتأكد إن ميمورا شغالة على الموبايل.';
+  }
+};
 
 $('gateConnectBtn').onclick = () => {
   const typed = ($('gateServerInput').value || '').trim();

@@ -1836,6 +1836,24 @@ function mergeDb(local, remote) {
             }
         }
 
+        // A tap on «مش أنا» was meant to be final, but a mistap must not be a dead end:
+        // the phone can take the device off the refused list and let it ask again.
+        if (req.method === 'POST' && pathname === '/api/admin/devices/unblock') {
+            try {
+                const body = await readBody(req);
+                const deviceId = String(body.deviceId || '').trim();
+                if (!deviceId) return sendJson(res, 400, { error: 'deviceId مطلوب' });
+                const data = db.readDb();
+                if (!Array.isArray(data.blockedDevices)) data.blockedDevices = [];
+                data.blockedDevices = data.blockedDevices.filter((d) => d !== deviceId);
+                saveAndSync(data);
+                logEvent('device-unblock', null, deviceId);
+                return sendJson(res, 200, { ok: true });
+            } catch (err) {
+                return sendJson(res, 400, { error: err.message });
+            }
+        }
+
         // Everything typed into the panel's assistant is mirrored to his Telegram, labelled.
         if (req.method === 'POST' && pathname === '/api/admin/control-chat') {
             try {

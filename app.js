@@ -1736,6 +1736,7 @@ async function checkWebState() {
 }
 
 async function loadAdminOverview() {
+    loadBlockedDevices();
     try {
         const data = await api('/api/admin/overview');
         if (!data || !data.version || !Array.isArray(data.users)) {
@@ -3210,14 +3211,16 @@ function showDeviceModal(device) {
     const el = deviceModalEls();
     if (!el.modal || deviceShowing === device.deviceId) return;
     deviceShowing = device.deviceId;
+    deviceName = device.name || '';
     deviceBusy = false;
     deviceLock(false);
+    if (deviceUndoTimer) { clearTimeout(deviceUndoTimer); deviceUndoTimer = null; }
+    deviceUndoId = '';
     el.user.value = '';
     el.pass.value = '';
-    deviceStatus(`«${device.name || 'لابتوب'}» عايز يدخل على Memora Control. لو ده إنت، دوس «أنا هو» واكتب بياناتك.`, false);
-    el.cred.classList.add('hidden');
     el.itsme.classList.remove('hidden');
-    el.itsme.textContent = 'أنا هو';
+    deviceStatus(`«${device.name || 'لابتوب'}» عايز يدخل على Memora Control.`, false);
+    renderDeviceState('pending');
     el.modal.classList.remove('hidden');
 }
 
@@ -3263,6 +3266,7 @@ async function approveDevice() {
         if (answer && answer.ok === false) throw new Error(answer.error || '');
         el.pass.value = '';
         deviceShowing = null;
+        deviceState = 'pending';
         deviceStatus('تم الدخول. اللابتوب دخل ميمورا.', false);
         setTimeout(hideDeviceModal, 1400);
     } catch (err) {
@@ -3273,6 +3277,61 @@ async function approveDevice() {
     }
 }
 
+// Refusing a laptop is a real block, but a mistap must never be a dead end: the card keeps
+// a «تراجع» button for a few seconds, and the panel lists every refused laptop with a way
+// to lift it whenever he wants.
+let deviceState = 'pending';   // pending | form | confirm | refused
+let deviceName = '';
+let deviceUndoId = '';
+let deviceUndoTimer = null;
+let deviceUndoWindow = 20000;
+
+function renderDeviceState(state) {
+    const el = deviceModalEls();
+    if (!el.modal) return;
+    deviceState = state;
+    el.deny.classList.remove('hidden');
+    el.deny.classList.remove('danger');
+    el.itsme.classList.remove('danger');
+    if (state === 'pending') {
+        el.cred.classList.add('hidden');
+        el.itsme.textContent = 'أنا هو';
+        el.deny.textContent = 'مش أنا';
+        if (deviceShowing) deviceStatus(`«${deviceName || 'لابتوب'}» عايز يدخل على Memora Control. لو ده إنت، دوس «أنا هو» واكتب بياناتك. لو مش إنت، دوس «مش أنا».`, false);
+        return;
+    }
+    if (state === 'form') {
+        el.cred.classList.remove('hidden');
+        el.itsme.textContent = 'ادخل';
+        el.deny.textContent = 'مش أنا';
+        deviceStatus('اكتب اسم المستخدم والباسورد اللي بتدخل بيهم على ميمورا.', false);
+        return;
+    }
+    if (state === 'confirm') {
+        el.cred.classList.add('hidden');
+        el.itsme.textContent = 'رجوع';
+        el.deny.textContent = 'متأكد؟ ارفض';
+        el.deny.classList.add('danger');
+        deviceStatus('الرفض بيمنع اللابتوب ده من الدخول. متأكد؟', true);
+        return;
+    }
+    // refused
+    el.cred.classList.add('hidden');
+    el.itsme.textContent = 'تراجع';
+    el.deny.classList.add('hidden');
+}
+
+function startUndoWindow(deviceId) {
+    deviceUndoId = deviceId;
+    if (deviceUndoTimer) clearTimeout(deviceUndoTimer);
+    deviceUndoTimer = setTimeout(() => {
+        deviceUndoTimer = null;
+        deviceUndoId = '';
+        hideDeviceModal();
+    }, deviceUndoWindow);
+    deviceStatus('اللابتوب ده اترفض. لو ده بالغلط، دوس «تراجع» خلال ٢٠ ثانية، أو افتح لوحة التحكم وافك الحظر في أي وقت.', true);
+}
+
 async function denyDevice() {
     const el = deviceModalEls();
     if (!el.modal || deviceBusy) return;
@@ -3280,18 +3339,55 @@ async function denyDevice() {
         deviceStatus('الطلب ده مش موجود خلاص.', true);
         return;
     }
+    if (deviceState !== 'confirm') {
+        renderDeviceState('confirm');
+        return;
+    }
+    const deniedId = deviceShowing;
     deviceBusy = true;
     deviceLock(true);
     deviceStatus('بأرفض اللابتوب ده…', false);
     try {
         const answer = await deviceDeadline(api('/api/admin/devices/deny', {
             method: 'POST',
-            body: JSON.stringify({ deviceId: deviceShowing })
+            body: JSON.stringify({ deviceId: deniedId })
         }), 15000);
         if (answer && answer.ok === false) throw new Error(answer.error || '');
         deviceShowing = null;
-        deviceStatus('اللابتوب ده اترفض ومش هيدخل تاني.', false);
-        setTimeout(hideDeviceModal, 1600);
+        renderDeviceState('refused');
+        startUndoWindow(deniedId);
+        loadBlockedDevices();
+    } catch (err) {
+        renderDeviceState('pending');
+        deviceStatus(deviceErrorText(err), true);
+    } finally {
+        deviceBusy = false;
+        deviceLock(false);
+    }
+}
+
+async function undoDeny() {
+    const el = deviceModalEls();
+    if (!el.modal || deviceBusy) return;
+    const deviceId = deviceUndoId;
+    if (!deviceId) {
+        deviceStatus('الوقت خلص. افتح لوحة التحكم وافك الحظر من «الأجهزة المرفوضة».', true);
+        return;
+    }
+    deviceBusy = true;
+    deviceLock(true);
+    deviceStatus('بفك الحظر…', false);
+    try {
+        const answer = await deviceDeadline(api('/api/admin/devices/unblock', {
+            method: 'POST',
+            body: JSON.stringify({ deviceId })
+        }), 15000);
+        if (answer && answer.ok === false) throw new Error(answer.error || '');
+        if (deviceUndoTimer) { clearTimeout(deviceUndoTimer); deviceUndoTimer = null; }
+        deviceUndoId = '';
+        deviceStatus('اتفك الحظر. اقفل ميمورا كنترول على اللابتوب وافتحه تاني، وهيطلب يدخل من جديد.', false);
+        loadBlockedDevices();
+        setTimeout(hideDeviceModal, 5000);
     } catch (err) {
         deviceStatus(deviceErrorText(err), true);
     } finally {
@@ -3300,21 +3396,67 @@ async function denyDevice() {
     }
 }
 
+// Every laptop he refused, with the way back.
+async function loadBlockedDevices() {
+    const list = document.getElementById('blocked-devices-list');
+    if (!list) return;
+    try {
+        const data = await api('/api/admin/devices');
+        const blocked = (data && data.blocked) || [];
+        if (!blocked.length) {
+            list.innerHTML = '<div class="empty">مفيش أجهزة مرفوضة.</div>';
+            return;
+        }
+        list.innerHTML = '';
+        blocked.forEach((deviceId) => {
+            const row = document.createElement('div');
+            row.className = 'usb-log-row';
+            const who = document.createElement('div');
+            const name = document.createElement('div');
+            name.className = 'who';
+            name.textContent = 'لابتوب مرفوض';
+            const meta = document.createElement('div');
+            meta.className = 'meta';
+            meta.textContent = String(deviceId);
+            who.appendChild(name);
+            who.appendChild(meta);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn-secondary';
+            btn.textContent = 'افك الحظر';
+            btn.addEventListener('click', async () => {
+                btn.disabled = true;
+                try {
+                    await api('/api/admin/devices/unblock', { method: 'POST', body: JSON.stringify({ deviceId }) });
+                    btn.textContent = 'اتفك';
+                    setTimeout(loadBlockedDevices, 600);
+                } catch (err) {
+                    btn.disabled = false;
+                    btn.textContent = 'جرّب تاني';
+                }
+            });
+            row.appendChild(who);
+            row.appendChild(btn);
+            list.appendChild(row);
+        });
+    } catch (err) {
+        list.innerHTML = '<div class="empty">مش قادر أجيب قائمة الأجهزة المرفوضة.</div>';
+    }
+}
+
 (function wireDeviceModal() {
     const el = deviceModalEls();
     if (!el.modal) return;
     el.itsme.addEventListener('click', () => {
         if (deviceBusy) return;
-        if (el.cred.classList.contains('hidden')) {
-            el.cred.classList.remove('hidden');
-            el.itsme.textContent = 'ادخل';
-            deviceStatus('اكتب اسم المستخدم والباسورد اللي بتدخل بيهم على ميمورا.', false);
-            if (el.user) el.user.focus();
-            return;
-        }
-        approveDevice();
+        if (deviceState === 'pending') { renderDeviceState('form'); if (el.user) el.user.focus(); return; }
+        if (deviceState === 'form') { approveDevice(); return; }
+        if (deviceState === 'confirm') { renderDeviceState(deviceShowing ? 'pending' : 'refused'); return; }
+        if (deviceState === 'refused') { undoDeny(); return; }
     });
     el.deny.addEventListener('click', denyDevice);
+    const blockedRefresh = document.getElementById('blocked-devices-refresh');
+    if (blockedRefresh) blockedRefresh.addEventListener('click', loadBlockedDevices);
     devicePollTimer = setInterval(pollPendingDevices, 8000);
     setTimeout(pollPendingDevices, 2500);
 })();
