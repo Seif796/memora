@@ -172,7 +172,7 @@ function joinPageHtml(opts) {
     const usable = Boolean(o.usable);
     const title = usable ? 'ادخل ميمورا' : 'الإنفيت مش شغال';
     const note = usable
-        ? 'الكود ده بيدخل واحد بس. نزّل التطبيق، افتحه، دوس «عندي إنفيت» وحط الكود.'
+        ? `الكود ده بيدخل واحد بس${o.hoursLeft ? ` وفاضل له حوالي ${escapeHtml(String(o.hoursLeft))} ساعة` : ''}. نزّل التطبيق، افتحه، دوس «عندي إنفيت»، الصق الكود وادخل.`
         : (o.used
             ? 'الكود ده اتستخدم خلاص، فمش هيدخل حد تاني. كلّم اللي بعتلك اللينك يجيبلك واحد جديد.'
             : 'الكود ده مش موجود أو اتلغى. كلّم اللي بعتلك اللينك يجيبلك واحد جديد.');
@@ -251,20 +251,9 @@ function readBody(req) {
     });
 }
 
-function hashPassword(password) {
-    const salt = crypto.randomBytes(16).toString('hex');
-    const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-    return `${salt}:${derived}`;
-}
-
-function verifyPassword(password, storedHash) {
-    const [salt, key] = String(storedHash || '').split(':');
-    if (!salt || !key) return false;
-    const derived = crypto.scryptSync(password, salt, 64);
-    const keyBuf = Buffer.from(key, 'hex');
-    if (derived.length !== keyBuf.length) return false;
-    return crypto.timingSafeEqual(derived, keyBuf);
-}
+// Hashing lives in password.js: the Telegram bot makes accounts now, and it has to hash
+// exactly like the server or the invited account could never sign in.
+const { hashPassword, verifyPassword } = require(path.join(__dirname, 'password.js'));
 
 function logEvent(kind, userId, detail) {
     try {
@@ -299,7 +288,8 @@ function publicUser(user) {
         username: user.username,
         email: user.email,
         phone: user.phone || '',
-        role: isOwnerEmail(user.email) ? 'admin' : 'user',
+        // An invite can carry the admin role; the owner is always admin.
+        role: isOwnerEmail(user.email) || user.role === 'admin' ? 'admin' : 'user',
         // The owner console needs to show which accounts are blocked, who did it and when.
         isOwner: isOwnerEmail(user.email),
         blocked: Boolean(user.blocked),
@@ -327,11 +317,17 @@ function isOwnerUser(user) {
     if (user.isDevice) return true; // a laptop he let in acts as him
     return isOwnerEmail(user.email);
 }
+// The owner, plus an account an invite marked as admin. The panel is theirs; the server
+// itself (settings, restart, backups, creating or removing accounts) stays with the owner.
+function isAdminUser(user) {
+    if (!user) return false;
+    return isOwnerUser(user) || user.role === 'admin';
+}
 
 // ---- Invite codes -----------------------------------------------------------
 // Shared with the Telegram panel; see invites.js.
 const invites = require('./invites');
-const { readInvites, writeInvites, findInvite, inviteUsable, normalizeInviteCode, createInvite, revokeInvite } = invites;
+const { readInvites, writeInvites, findInvite, inviteUsable, inviteStatus, normalizeInviteCode, createInvite, markInviteUsed, revokeInvite } = invites;
 
 function getAuthUser(req) {
     const header = req.headers.authorization || '';
@@ -1392,6 +1388,7 @@ function mergeDb(local, remote) {
         // joinUrl is the link the app hands out: it opens the join page with this code in it.
         const list = readInvites().map((invite) => ({
             ...invite,
+            status: inviteStatus(invite),
             joinUrl: base ? `${base}/join/${encodeURIComponent(invite.code)}` : ''
         }));
         return sendJson(res, 200, { invites: list });
@@ -1402,7 +1399,20 @@ function mergeDb(local, remote) {
         if (!isOwnerUser(user)) return sendJson(res, 403, { error: 'Admin access required' });
         try {
             const body = await readBody(req);
-            const entry = createInvite({ note: body.note, createdBy: user.email });
+            // A code opens one existing account, so it is made against that account.
+            const data = db.readDb();
+            const wanted = String(body.username || body.email || '').trim().toLowerCase();
+            const account = (data.users || []).find((u) => String(u.username || '').trim().toLowerCase() === wanted
+                || String(u.email || '').trim().toLowerCase() === wanted);
+            if (!account) return sendJson(res, 400, { error: 'اختار الحساب اللي الكود بيفتحه.' });
+            const entry = createInvite({
+                note: body.note,
+                createdBy: user.email,
+                role: body.role,
+                username: account.username,
+                email: account.email,
+                userId: account.id
+            });
             if (!entry) return sendJson(res, 500, { error: 'Could not save the invite' });
             logEvent('invite-created', user.id, entry.code);
             return sendJson(res, 201, { invite: entry });
@@ -1437,9 +1447,13 @@ function mergeDb(local, remote) {
         const invite = findInvite(readInvites(), code);
         const usable = inviteUsable(invite);
         const app = findLocalApk();
+        const hoursLeft = usable && invite && invite.expiresAt
+            ? Math.max(1, Math.round((Date.parse(invite.expiresAt) - Date.now()) / 3600000))
+            : 0;
         return sendHtml(res, usable ? 200 : 410, joinPageHtml({
             code,
             usable,
+            hoursLeft,
             used: Boolean(invite && invite.usedBy),
             downloadUrl: usable && app ? `/join/${encodeURIComponent(code)}/apk` : '',
             apkVersion: app ? app.version : ''
@@ -1743,6 +1757,59 @@ function mergeDb(local, remote) {
         }
     }
 
+    // Log in with an invite code. The code is the whole credential: the account behind it
+    // was made in the bot, and this is how that account gets in. No name, no password, and
+    // nothing is created here.
+    if (req.method === 'POST' && pathname === '/api/auth/invite') {
+        try {
+            const body = await readBody(req);
+            const code = normalizeInviteCode(body.code);
+            if (!code) return sendJson(res, 400, { error: 'اكتب كود الإنفيت.' });
+
+            const invite = findInvite(readInvites(), code);
+            const status = inviteStatus(invite);
+            if (status === 'missing') return sendJson(res, 404, { error: 'الكود ده مش صح. اتأكد منه وجرّب تاني.' });
+            if (status === 'used') return sendJson(res, 409, { error: 'الكود ده اتستخدم خلاص. كلّم اللي بعتلك الكود يجيبلك واحد جديد.' });
+            if (status === 'revoked') return sendJson(res, 410, { error: 'الكود ده اتلغى. كلّم اللي بعتلك الكود يجيبلك واحد جديد.' });
+            if (status === 'expired') return sendJson(res, 410, { error: 'الكود ده خلص وقته. كلّم اللي بعتلك الكود يجيبلك واحد جديد.' });
+
+            const data = db.readDb();
+            const users = Array.isArray(data.users) ? data.users : [];
+            const wantedName = String(invite.username || '').trim().toLowerCase();
+            const user = users.find((u) => invite.userId !== null && invite.userId !== undefined && String(u.id) === String(invite.userId))
+                || (wantedName ? users.find((u) => String(u.username || '').trim().toLowerCase() === wantedName) : null)
+                || (invite.email ? users.find((u) => String(u.email || '').trim().toLowerCase() === String(invite.email).trim().toLowerCase()) : null);
+            if (!user) return sendJson(res, 404, { error: 'الحساب اللي الكود ده بيفتحه مش موجود على السيرفر. كلّم اللي بعتلك الكود.' });
+            if (user.blocked || user.banned) return sendJson(res, 403, { error: 'الحساب ده موقوف.' });
+
+            const meta = sessionMeta(req);
+            const spent = markInviteUsed(invite.code, {
+                by: user.username || user.email || String(user.id),
+                ip: meta.ip,
+                device: meta.ua
+            });
+            // Two phones racing for one code: the first write wins, the other is told.
+            if (!spent.ok) return sendJson(res, 409, { error: 'الكود ده اتستخدم خلاص.' });
+
+            const token = crypto.randomBytes(24).toString('hex');
+            data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString(), via: 'invite', ...meta });
+            const deviceToken = ensureDeviceToken(user);
+            bindAddressToUser(data, user, clientIp);
+            saveAndSync(data);
+            logEvent('invite-login', user.id, `${invite.code} ${meta.ip}`);
+
+            // He hears about it in Telegram: who got in, from where, and when.
+            sendTelegramMessage(
+                `دخل بالإنفيت ${invite.code}\nالحساب: ${user.username || user.email}${spent.invite.role === 'admin' ? ' (أدمن)' : ''}\nمن: ${meta.ip || 'مش معروف'}${meta.ua ? '\n' + meta.ua.slice(0, 60) : ''}`,
+                undefined
+            ).catch(() => {});
+
+            return sendJson(res, 200, { token, user: publicUser(user), deviceToken });
+        } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+        }
+    }
+
     if (req.method === 'POST' && pathname === '/api/auth/signup') {
         try {
             const body = await readBody(req);
@@ -1750,15 +1817,10 @@ function mergeDb(local, remote) {
             const email = String(body.email || '').trim().toLowerCase();
             const phone = normalizePhone(body.phone || '');
             const password = String(body.password || '');
-            const inviteCode = normalizeInviteCode(body.invite);
 
-            // A valid invite opens the door even when public sign up is closed.
-            const invites = readInvites();
-            const invite = inviteCode ? findInvite(invites, inviteCode) : null;
-            if (inviteCode && !inviteUsable(invite)) {
-                return sendJson(res, 403, { error: invite && invite.usedBy ? 'This invite code was already used' : 'This invite code is not valid' });
-            }
-            if (process.env.ALLOW_SIGNUP !== 'true' && !inviteUsable(invite)) {
+            // Invites are not part of sign up any more: a code signs an account in, it does
+            // not make one. Signing up is only for a server that allows public accounts.
+            if (process.env.ALLOW_SIGNUP !== 'true') {
                 return sendJson(res, 403, { error: 'Public sign up is disabled by Admin' });
             }
 
@@ -1789,11 +1851,6 @@ function mergeDb(local, remote) {
             };
             data.users.push(newUser);
             logEvent('signup', newUser.id, newUser.email);
-            if (inviteUsable(invite)) {
-                invite.usedBy = newUser.email;
-                invite.usedAt = new Date().toISOString();
-                writeInvites(invites);
-            }
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString(), ...sessionMeta(req) });
             bindAddressToUser(data, newUser, clientIp);
@@ -1997,9 +2054,24 @@ function mergeDb(local, remote) {
     // Admin Control Panel routes
     if (pathname.startsWith('/api/admin')) {
         const user = getAuthUser(req);
-        if (!isOwnerUser(user)) {
+        if (!isAdminUser(user)) {
             reportSecurityEvent(req, 'Unauthorized Admin Probe', `Blocked access to ${pathname} by ${user ? user.email : 'anonymous'}`);
             return sendJson(res, 403, { error: 'Admin access required' });
+        }
+        // An invited admin runs the panel for accounts, tasks and devices. These change the
+        // server itself or who can get into it, so they stay with the owner.
+        const OWNER_ONLY_ADMIN_PATHS = [
+            '/api/admin/settings',
+            '/api/admin/users',
+            '/api/admin/restart',
+            '/api/admin/export-db',
+            '/api/admin/control-chat',
+            '/api/admin/telegram-test',
+            '/api/admin/sync-now'
+        ];
+        const ownerOnlyPath = OWNER_ONLY_ADMIN_PATHS.includes(pathname) || /^\/api\/admin\/users\/\d+$/.test(pathname);
+        if (ownerOnlyPath && !isOwnerUser(user)) {
+            return sendJson(res, 403, { error: 'ده للمالك بس.' });
         }
         const refusedDevice = blockedDeviceCaller(req, db.readDb());
         if (refusedDevice) {

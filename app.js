@@ -156,8 +156,14 @@ const authIdentifier = document.getElementById('auth-identifier');
 const authUsername = document.getElementById('auth-username');
 const authEmail = document.getElementById('auth-email');
 const authPhone = document.getElementById('auth-phone');
-const authInvite = document.getElementById('auth-invite');
 const authInviteBtn = document.getElementById('auth-invite-btn');
+const inviteForm = document.getElementById('invite-form');
+const inviteCode = document.getElementById('invite-code');
+const inviteError = document.getElementById('invite-error');
+const inviteSubmitBtn = document.getElementById('invite-submit-btn');
+const inviteBtnLabel = inviteSubmitBtn ? inviteSubmitBtn.querySelector('.btn-label') : null;
+const inviteSpinner = inviteSubmitBtn ? inviteSubmitBtn.querySelector('.spinner') : null;
+const inviteBackBtn = document.getElementById('invite-back-btn');
 const authPassword = document.getElementById('auth-password');
 const authError = document.getElementById('auth-error');
 const authSubmitBtn = document.getElementById('auth-submit-btn');
@@ -265,7 +271,7 @@ window.addEventListener("online", () => { flushQueue().then((n) => { if (n && ty
 // Accounts live on the server, never on the phone. If the server cannot be reached these
 // calls fail with a clear message instead of quietly creating a local account that the
 // Telegram bot and the admin panel can never see.
-const AUTH_ONLY_PATHS = ['/api/auth/signup', '/api/auth/login', '/api/auth/verify-otp', '/api/auth/me', '/api/auth/signout'];
+const AUTH_ONLY_PATHS = ['/api/auth/signup', '/api/auth/login', '/api/auth/invite', '/api/auth/verify-otp', '/api/auth/me', '/api/auth/signout'];
 
 function isAuthPath(path) {
     return AUTH_ONLY_PATHS.indexOf(String(path)) > -1;
@@ -776,7 +782,7 @@ authTabs.forEach((tab) => {
 
         authPhone.classList.toggle('hidden', !isSignup);
 
-        if (authInvite) authInvite.classList.toggle('hidden', !isSignup);
+        showInviteForm(false);
 
         authPassword.autocomplete = isSignup ? 'new-password' : 'current-password';
         authBtnLabel.textContent = isSignup ? 'حساب جديد' : 'دخول';
@@ -2284,14 +2290,78 @@ if (adminToggleBtn) adminToggleBtn.addEventListener('click', () => {
 const serverCheckBtn = document.getElementById('server-check-btn');
 if (serverCheckBtn) serverCheckBtn.addEventListener('click', runServerCheck);
 
-// "عندي إنفيت": the same sign-up form, with the invite code field open and focused.
+// "عندي إنفيت": one field and nothing else. The account is already on the server, so the
+// code is the whole credential: no name, no password, and no account gets made here.
+function showInviteForm(open) {
+    if (!inviteForm) return;
+    inviteForm.classList.toggle('hidden', !open);
+    authForm.classList.toggle('hidden', open);
+    authTabsContainer.classList.toggle('hidden', open);
+    const guestBlock = document.querySelector('.auth-guest');
+    if (guestBlock) guestBlock.classList.toggle('hidden', open);
+    authInviteBtn.classList.toggle('hidden', open);
+    if (open) {
+        if (inviteError) inviteError.classList.add('hidden');
+        setTimeout(() => { if (inviteCode) inviteCode.focus(); }, 60);
+    }
+}
+
 if (authInviteBtn) {
-    authInviteBtn.addEventListener('click', () => {
-        const signupTab = Array.from(authTabs).find((t) => t.dataset.mode === 'signup');
-        if (signupTab && authMode !== 'signup') signupTab.click();
-        if (authInvite) {
-            authInvite.classList.remove('hidden');
-            setTimeout(() => authInvite.focus(), 60);
+    authInviteBtn.addEventListener('click', () => showInviteForm(true));
+}
+
+if (inviteBackBtn) {
+    inviteBackBtn.addEventListener('click', () => {
+        showInviteForm(false);
+        if (inviteForm) inviteForm.reset();
+    });
+}
+
+if (inviteForm) {
+    inviteForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (inviteError) inviteError.classList.add('hidden');
+        const code = inviteCode ? inviteCode.value.trim().toUpperCase() : '';
+        if (!code) {
+            if (inviteError) {
+                inviteError.textContent = 'الصق الكود الأول.';
+                inviteError.classList.remove('hidden');
+            }
+            return;
+        }
+        if (inviteSubmitBtn) inviteSubmitBtn.disabled = true;
+        if (inviteSpinner) inviteSpinner.classList.remove('hidden');
+        if (inviteBtnLabel) inviteBtnLabel.textContent = 'بندخّلك…';
+        try {
+            const data = await api('/api/auth/invite', {
+                method: 'POST',
+                body: JSON.stringify({ code })
+            });
+            authToken = data.token;
+            localStorage.setItem(TOKEN_KEY, authToken);
+            rememberDeviceToken(data);
+            markSignedIn();
+            if (inviteForm) inviteForm.reset();
+            showInviteForm(false);
+            showLoadingView();
+            await Promise.all([
+                loadTasks(),
+                new Promise((resolve) => setTimeout(resolve, 900))
+            ]);
+            showAppView(data.user);
+            updateNotificationUI();
+            requestPermissions();
+        } catch (err) {
+            showAuthView();
+            showInviteForm(true);
+            if (inviteError) {
+                inviteError.textContent = inArabic(err.message);
+                inviteError.classList.remove('hidden');
+            }
+        } finally {
+            if (inviteSubmitBtn) inviteSubmitBtn.disabled = false;
+            if (inviteSpinner) inviteSpinner.classList.add('hidden');
+            if (inviteBtnLabel) inviteBtnLabel.textContent = 'دخول بالكود';
         }
     });
 }
@@ -2309,8 +2379,7 @@ authForm.addEventListener('submit', async (e) => {
                 username: authUsername.value.trim(),
                 email: authEmail.value.trim(),
                 phone: authPhone.value.trim(),
-                password: authPassword.value,
-                invite: authInvite ? authInvite.value.trim().toUpperCase() : ''
+                password: authPassword.value
             }
             : {
                 identifier: authIdentifier.value.trim(),
@@ -3970,7 +4039,7 @@ async function loadBlockedDevices() {
    in the box instead of typing it from the page.
    --------------------------------------------------------------- */
 (function prefillInviteFromLink() {
-    if (!authInvite || !authInviteBtn) return;
+    if (!inviteCode || !inviteForm) return;
     let code = '';
     try {
         const fromQuery = new URLSearchParams(window.location.search).get('invite');
@@ -3981,6 +4050,9 @@ async function loadBlockedDevices() {
         return;
     }
     if (!code) return;
-    authInvite.value = code;
-    authInviteBtn.click();
+    // The link already carries the code, so the screen opens with it filled and submits:
+    // one tap from the link and he is in.
+    inviteCode.value = code;
+    if (authInviteBtn) authInviteBtn.click();
+    setTimeout(() => { if (inviteForm) inviteForm.requestSubmit(); }, 250);
 })();
