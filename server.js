@@ -140,6 +140,95 @@ function sendJson(res, statusCode, data) {
     res.end(JSON.stringify(data));
 }
 
+function sendHtml(res, statusCode, html) {
+    res.writeHead(statusCode, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff'
+    });
+    res.end(html);
+}
+
+function escapeHtml(value) {
+    const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => map[c]);
+}
+
+// The address this request arrived on, so a link he copies points at the tunnel in use right
+// now instead of a host written into the code.
+function requestBaseUrl(req) {
+    const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim().toLowerCase();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    if (!/^[A-Za-z0-9.:\[\]-]+$/.test(host)) return '';
+    return `${proto === 'https' ? 'https' : 'http'}://${host}`;
+}
+
+// The page behind /join/CODE. One screen: what Memora is, the invite code, and the button
+// that hands over the APK. No accounts, no server details, nothing he did not send.
+function joinPageHtml(opts) {
+    const o = opts || {};
+    const code = escapeHtml(o.code || '');
+    const usable = Boolean(o.usable);
+    const title = usable ? 'ادخل ميمورا' : 'الإنفيت مش شغال';
+    const note = usable
+        ? 'الكود ده بيدخل واحد بس. نزّل التطبيق، افتحه، دوس «عندي إنفيت» وحط الكود.'
+        : (o.used
+            ? 'الكود ده اتستخدم خلاص، فمش هيدخل حد تاني. كلّم اللي بعتلك اللينك يجيبلك واحد جديد.'
+            : 'الكود ده مش موجود أو اتلغى. كلّم اللي بعتلك اللينك يجيبلك واحد جديد.');
+    const button = !usable
+        ? ''
+        : (o.downloadUrl
+            ? `<a class="btn" href="${escapeHtml(o.downloadUrl)}">نزّل التطبيق${o.apkVersion ? ' ' + escapeHtml(o.apkVersion) : ''}</a>`
+            : `<a class="btn" href="${escapeHtml(o.releasesUrl || 'https://github.com/Seif796/memora/releases/latest')}">نزّل التطبيق من جيتهاب</a>`);
+    const codeBox = usable
+        ? `<div class="code" id="code">${code}</div>
+    <button class="btn sec" type="button" onclick="copyCode()">انسخ الكود</button>`
+        : '';
+    return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${escapeHtml(title)} · Memora</title>
+<style>
+:root{--bg:#14171D;--s1:#1b1f27;--bd:#2a3040;--tx:#e9edf4;--mu:#8b94a8;--ac:#4FC3F7}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(700px 400px at 50% -10%,#1d3a4a55,transparent),var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.card{width:100%;max-width:380px;background:var(--s1);border:1px solid var(--bd);border-radius:22px;padding:26px;text-align:center}
+img{width:72px;height:72px;border-radius:18px;margin-bottom:12px}
+h1{margin:0 0 6px;font-size:22px}
+p{margin:0 0 18px;color:var(--mu)}
+.code{margin:0 auto 12px;padding:14px;border-radius:14px;border:1px dashed var(--bd);font:600 20px/1.2 ui-monospace,monospace;letter-spacing:1px;direction:ltr;word-break:break-all}
+.btn{display:block;width:100%;margin-top:10px;padding:14px 18px;border:0;border-radius:14px;background:linear-gradient(135deg,#2f9fd0,var(--ac));color:#06121a;font:600 16px/1 inherit;text-decoration:none;cursor:pointer}
+.btn.sec{background:transparent;color:var(--tx);border:1px solid var(--bd);font-weight:500}
+.foot{margin-top:16px;font-size:13px;color:var(--mu)}
+</style>
+</head>
+<body>
+<main class="card">
+<img src="/favicon.png" alt="">
+<h1>Memora</h1>
+<p>${escapeHtml(note)}</p>
+${codeBox}
+${button}
+<p class="foot">ميمورا بتحفظ مهامك، وتفكّرك بيها لما تقرب من المكان.</p>
+</main>
+<script>
+function copyCode(){
+  var el = document.getElementById('code');
+  if (!el) return;
+  var text = el.textContent.trim();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function(){ el.style.borderColor = 'var(--ac)'; }).catch(function(){});
+  }
+}
+</script>
+</body>
+</html>`;
+}
+
 function readBody(req) {
     return new Promise((resolve, reject) => {
         let raw = '';
@@ -785,6 +874,14 @@ function getClientIp(req) {
     return peer || 'unknown';
 }
 
+// Who opened a session: the address it came from and the app or browser that asked for it.
+// Kept on the session so /sessions in the bot can show what is signed in right now, and so
+// one token can be killed on its own without signing every other device out.
+function sessionMeta(req) {
+    const ua = String((req && req.headers && req.headers['user-agent']) || '').replace(/\s+/g, ' ').trim();
+    return { ip: getClientIp(req), ua: ua.slice(0, 120) };
+}
+
 // ---- blocked IPs -------------------------------------------------------
 // The list is kept in Secert/memora-db.json next to users and tasks, so a restart no
 // longer wipes it. The Map above is only a short-lived cache over that file.
@@ -1291,7 +1388,13 @@ function mergeDb(local, remote) {
     if (pathname === '/api/invites' && req.method === 'GET') {
         const user = getAuthUser(req);
         if (!isOwnerUser(user)) return sendJson(res, 403, { error: 'Admin access required' });
-        return sendJson(res, 200, { invites: readInvites() });
+        const base = requestBaseUrl(req);
+        // joinUrl is the link the app hands out: it opens the join page with this code in it.
+        const list = readInvites().map((invite) => ({
+            ...invite,
+            joinUrl: base ? `${base}/join/${encodeURIComponent(invite.code)}` : ''
+        }));
+        return sendJson(res, 200, { invites: list });
     }
 
     if (pathname === '/api/invites' && req.method === 'POST') {
@@ -1322,6 +1425,54 @@ function mergeDb(local, remote) {
         } catch (err) {
             return sendJson(res, 400, { error: err.message });
         }
+    }
+
+    // ---- Join page: the link he hands to someone he invited -----------------
+    // /join/CODE opens one page: the app name, the invite code and a download button for the
+    // APK on this phone. It is the only thing a stranger with the link can open, it says
+    // nothing about the server, and it stops answering once the code is used or revoked.
+    const joinMatch = pathname.match(/^\/join\/([A-Za-z0-9-]{3,32})\/?$/);
+    if (req.method === 'GET' && joinMatch) {
+        const code = normalizeInviteCode(joinMatch[1]);
+        const invite = findInvite(readInvites(), code);
+        const usable = inviteUsable(invite);
+        const app = findLocalApk();
+        return sendHtml(res, usable ? 200 : 410, joinPageHtml({
+            code,
+            usable,
+            used: Boolean(invite && invite.usedBy),
+            downloadUrl: usable && app ? `/join/${encodeURIComponent(code)}/apk` : '',
+            apkVersion: app ? app.version : ''
+        }));
+    }
+
+    // The APK behind that button. The live invite code is what unlocks it, so the link stops
+    // downloading the app the moment he revokes the invite.
+    const joinApkMatch = pathname.match(/^\/join\/([A-Za-z0-9-]{3,32})\/apk$/);
+    if (req.method === 'GET' && joinApkMatch) {
+        const code = normalizeInviteCode(joinApkMatch[1]);
+        if (!inviteUsable(findInvite(readInvites(), code))) {
+            return sendJson(res, 403, { error: 'كود الإنفيت ده مش شغال خلاص. كلّم صاحب السيرفر يجيبلك واحد جديد.' });
+        }
+        const release = findLocalApk();
+        if (!release) return sendJson(res, 404, { error: 'مفيش نسخة من التطبيق على السيرفر دلوقتي.' });
+        fs.stat(release.path, (statErr, stat) => {
+            if (statErr || !stat.isFile()) {
+                return sendJson(res, 404, { error: 'ملف التطبيق مش موجود.' });
+            }
+            res.writeHead(200, {
+                'Content-Type': 'application/vnd.android.package-archive',
+                'Content-Length': stat.size,
+                'Content-Disposition': `attachment; filename="${release.file}"`,
+                'Cache-Control': 'no-store'
+            });
+            const stream = fs.createReadStream(release.path);
+            stream.on('error', () => {
+                try { res.destroy(); } catch {}
+            });
+            stream.pipe(res);
+        });
+        return;
     }
 
     // Sign Up (controlled by ALLOW_SIGNUP in Secert/.env)
@@ -1583,7 +1734,7 @@ function mergeDb(local, remote) {
             device.approvedAt = new Date().toISOString();
             device.token = token;
             device.tokenClaimed = false;
-            data.sessions.push({ token, userId: null, deviceId, createdAt: new Date().toISOString() });
+            data.sessions.push({ token, userId: null, deviceId, createdAt: new Date().toISOString(), ...sessionMeta(req) });
             saveAndSync(data);
             logEvent('pair-code-use', null, deviceId);
             return sendJson(res, 200, { ok: true });
@@ -1644,7 +1795,7 @@ function mergeDb(local, remote) {
                 writeInvites(invites);
             }
             const token = crypto.randomBytes(24).toString('hex');
-            data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
+            data.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString(), ...sessionMeta(req) });
             bindAddressToUser(data, newUser, clientIp);
             const deviceToken = ensureDeviceToken(newUser);
             saveAndSync(data);
@@ -1687,7 +1838,7 @@ function mergeDb(local, remote) {
             });
 
             const token = crypto.randomBytes(24).toString('hex');
-            data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString(), via: 'ip' });
+            data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString(), via: 'ip', ...sessionMeta(req) });
             const deviceToken = ensureDeviceToken(user);
             db.writeDb(data);
             logEvent('login', user.id, `auto:${clientIp}`);
@@ -1764,7 +1915,7 @@ function mergeDb(local, remote) {
             }
 
             const token = crypto.randomBytes(24).toString('hex');
-            data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
+            data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString(), ...sessionMeta(req) });
             bindAddressToUser(data, user, clientIp);
             const deviceToken = ensureDeviceToken(user);
             logEvent('login', user.id, identifier);
@@ -1814,7 +1965,7 @@ function mergeDb(local, remote) {
             data.otps = data.otps.filter((o) => o.phone !== phone);
             otpAttempts.delete(phone);
             const token = crypto.randomBytes(24).toString('hex');
-            data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
+            data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString(), ...sessionMeta(req) });
             bindAddressToUser(data, user, clientIp);
             const deviceToken = ensureDeviceToken(user);
             saveAndSync(data);
@@ -2063,7 +2214,7 @@ function mergeDb(local, remote) {
                     device.approvedAt = new Date().toISOString();
                     device.token = token;
                     device.tokenClaimed = false;
-                    data.sessions.push({ token, userId: user.id, deviceId, createdAt: new Date().toISOString() });
+                    data.sessions.push({ token, userId: user.id, deviceId, createdAt: new Date().toISOString(), ...sessionMeta(req) });
                     saveAndSync(data);
                     logEvent('device-approve', user.id, deviceId);
                     return sendJson(res, 200, { ok: true });
@@ -2090,7 +2241,7 @@ function mergeDb(local, remote) {
                 device.approvedAt = new Date().toISOString();
                 device.token = token;
                 device.tokenClaimed = false;
-                data.sessions.push({ token, userId: null, deviceId, createdAt: new Date().toISOString() });
+                data.sessions.push({ token, userId: null, deviceId, createdAt: new Date().toISOString(), ...sessionMeta(req) });
                 saveAndSync(data);
                 logEvent('device-approve', null, deviceId);
                 return sendJson(res, 200, { ok: true });

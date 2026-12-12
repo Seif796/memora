@@ -22,3 +22,8 @@ Receive/
 
 control/node_modules/
 control/dist/
+
+# The APK signing keystore stays in the repo on purpose: Android only installs an update that
+# is signed with the same key, so removing it would force an uninstall on every phone. It is
+# listed here so a fresh key is never added by accident. See SECURITY.md before changing it.
+app/keystore/*.jks

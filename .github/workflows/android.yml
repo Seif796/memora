@@ -45,19 +45,29 @@ jobs:
           grep -q "versionCode $VC" app/build.gradle
           echo "building $VN ($VC)"
       - name: sign and build
+        env:
+          # The keystore password is a repository secret, never a line in this file:
+          # Settings -> Secrets and variables -> Actions -> New repository secret,
+          # named KEYSTORE_PASSWORD (and KEY_ALIAS if the alias is ever not "memora").
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'memora' }}
         run: |
           cd app
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "KEYSTORE_PASSWORD is not set, so nothing can be signed."
+            echo "Add it under Settings -> Secrets and variables -> Actions, then run this workflow again."
+            exit 1
+          fi
+          # The key is committed on purpose: a new key would make Android refuse this build as
+          # an update for every phone that already has Memora. Rotating it is his decision,
+          # and SECURITY.md has the three steps for when he is ready.
           if [ ! -f keystore/memora.jks ]; then
-            keytool -genkeypair -keystore keystore/memora.jks -alias memora -keyalg RSA -keysize 2048 -validity 10950 -storepass memora2026key -keypass memora2026key -dname "CN=Memora,O=Memora,C=EG"
-            git config user.name bot
-            git config user.email bot@users.noreply.github.com
-            git add keystore/memora.jks
-            git commit -qm "signing key [skip ci]"
-            git push
+            echo "keystore/memora.jks is missing. Do not generate a new one here: see SECURITY.md."
+            exit 1
           fi
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon -Pandroid.injected.signing.store.file=$PWD/../keystore/memora.jks -Pandroid.injected.signing.store.password=memora2026key -Pandroid.injected.signing.key.alias=memora -Pandroid.injected.signing.key.password=memora2026key
+          ./gradlew assembleRelease --no-daemon -Pandroid.injected.signing.store.file=$PWD/../keystore/memora.jks -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD"
           A=app/build/outputs/apk/release/app-release.apk
           test -f $A
           BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)

@@ -23,6 +23,20 @@ SYNC_KEY=
 EOF
 fi
 
+# The bot token is a secret: this script never writes one and the repo never holds one. It
+# comes from Secert/.env or from the environment. Say so out loud when it is missing, instead
+# of leaving him with a bot that quietly answers nothing.
+BOT_TOKEN=$(grep -E '^TELEGRAM_BOT_TOKEN=' ~/memora/Secert/.env 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '[:space:]')
+if [ -z "$BOT_TOKEN" ] && [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
+    echo ""
+    echo "!! مفيش توكن للبوت. السيرفر هيشتغل، والبوت لأ."
+    echo "!! No Telegram bot token: the server starts, the bot stays off."
+    echo "   حط TELEGRAM_BOT_TOKEN=... في ~/memora/Secert/.env (أو اعمله export) وشغّل الأمر تاني."
+    echo ""
+fi
+# Only he reads this file, and only from this phone.
+chmod 600 ~/memora/Secert/.env 2>/dev/null || true
+
 if ! grep -qE '^SYNC_KEY=.{16,}' ~/memora/Secert/.env; then
     NEW_KEY=$(node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")
     grep -v '^SYNC_KEY=' ~/memora/Secert/.env > ~/memora/Secert/.env.tmp || true
