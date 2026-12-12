@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
 const db = require(path.join(__dirname, 'db.js'));
+const { hashPassword } = require(path.join(__dirname, 'password.js'));
 
 const CHAT_ID_FILE = path.join(__dirname, 'Secert', 'chat-id.txt');
 const UPDATED_FLAG_FILE = path.join(__dirname, 'Secert', 'just-updated.txt');
@@ -408,6 +409,16 @@ async function handleBotCommands() {
                     } else if (action === 'invite' && value) {
                         const [verb, code] = value.split(':');
                         const invites = require('./invites');
+                        if (verb === 'role' && (code === 'admin' || code === 'user')) {
+                            const chatId = cb.message && cb.message.chat ? String(cb.message.chat.id) : '';
+                            await tgRequest('answerCallbackQuery', { callback_query_id: cb.id, text: code === 'admin' ? 'أدمن' : 'مستخدم عادي' }).catch(() => {});
+                            if (pendingInvite && pendingInvite.chatId === chatId && pendingInvite.step === 'role') {
+                                await finishInvite(code, chatId);
+                            } else {
+                                await sendTelegramMessage('مفيش إنفيت مستني إجابة. اكتب /invite من الأول.', chatId);
+                            }
+                            continue;
+                        }
                         if (verb !== 'revoke' || !code) {
                             await tgRequest('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
                             continue;
@@ -604,6 +615,8 @@ function blockTimeLeft(entry) {
 // "ارفع الأبديت" looks at GitHub for a newer APK than the one published here, pulls it down
 // and publishes it into releases/, which is the folder the app updates itself from.
 let pendingUpdateChat = null;
+// /invite asks its questions one line at a time; this is the conversation in progress.
+let pendingInvite = null;
 
 function normArabic(value) {
     return String(value || '')
@@ -826,14 +839,151 @@ function killSession(tag) {
     return { ok: true, ip: String(target.ip || ''), deviceId: String(target.deviceId || '') };
 }
 
+// A used invite should read like a time he recognises, not an ISO string.
+function localWhen(iso) {
+    const d = new Date(iso);
+    if (!Number.isFinite(d.getTime())) return '؟';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getDate()}/${d.getMonth() + 1} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// One question at a time: the account name, then its password, then the role. The password
+// is hashed the moment it arrives and the plain one is never kept.
+async function inviteStep(text, chatId) {
+    const p = pendingInvite;
+    if (!p || p.chatId !== String(chatId)) return;
+    const answer = String(text || '').trim();
+
+    if (p.step === 'name') {
+        const username = answer.replace(/\s+/g, ' ').trim();
+        if (!/^[\p{L}\p{N}_.\-]{2,32}$/u.test(username)) {
+            return await sendTelegramMessage('الاسم من ٢ لـ ٣٢ حرف: حروف أو أرقام أو _ . - ومفيش مسافات. اكتبه تاني.', chatId);
+        }
+        const store = db.readDb();
+        if ((store.users || []).some((u) => String(u.username || '').trim().toLowerCase() === username.toLowerCase())) {
+            return await sendTelegramMessage('الاسم ده محجوز على السيرفر. اكتب اسم تاني.', chatId);
+        }
+        p.username = username;
+        p.step = 'password';
+        return await sendTelegramMessage(
+            `تمام، الحساب هيبقى "${username}".\n\n٢) الباسورد اللي عايزه للحساب (١٠ حروف على الأقل). امسح رسالتك دي بعد ما تبعتها لو عايز.`,
+            chatId
+        );
+    }
+
+    if (p.step === 'password') {
+        if (answer.length < 10) {
+            return await sendTelegramMessage('الباسورد لازم ١٠ حروف على الأقل. ابعت واحد تاني.', chatId);
+        }
+        p.passwordHash = hashPassword(answer);
+        p.step = 'role';
+        return await sendTelegramMessage(
+            '٣) الحساب يبقى أدمن ولا مستخدم عادي؟',
+            chatId,
+            { reply_markup: { inline_keyboard: [[
+                { text: 'مستخدم عادي', callback_data: 'invite:role:user' },
+                { text: 'أدمن', callback_data: 'invite:role:admin' }
+            ]] } }
+        );
+    }
+
+    if (p.step === 'role') {
+        const flat = normArabic(answer);
+        if (/ادمن|admin/.test(flat)) return await finishInvite('admin', chatId);
+        if (/عادي|مستخدم|user|لا|لأ/.test(flat)) return await finishInvite('user', chatId);
+        return await sendTelegramMessage('قول «أدمن» أو «مستخدم عادي»، أو دوس على الزرار.', chatId);
+    }
+}
+
+// Makes the account and its one-use code. The account is what the code opens; nothing is
+// created when the code is used, only a session.
+async function finishInvite(role, chatId) {
+    const p = pendingInvite;
+    if (!p || p.chatId !== String(chatId) || !p.username || !p.passwordHash) {
+        pendingInvite = null;
+        return await sendTelegramMessage('مفيش إنفيت مستني إجابة. اكتب /invite وابدأ من الأول.', chatId);
+    }
+    pendingInvite = null;
+    const invites = require('./invites');
+    const store = db.readDb();
+    if (!Array.isArray(store.users)) store.users = [];
+
+    const username = p.username;
+    const wanted = username.toLowerCase();
+    if (store.users.some((u) => String(u.username || '').trim().toLowerCase() === wanted)) {
+        return await sendTelegramMessage('الاسم ده بقى محجوز في النص. اكتب /invite وابدأ باسم تاني.', chatId);
+    }
+    const slug = wanted.replace(/[^a-z0-9._-]/g, '') || 'guest';
+    const taken = new Set(store.users.map((u) => String(u.email || '').trim().toLowerCase()));
+    let email = `${slug}@invite.local`;
+    let n = 1;
+    while (taken.has(email)) email = `${slug}${++n}@invite.local`;
+
+    const account = {
+        id: Date.now(),
+        username,
+        email,
+        phone: '',
+        role: role === 'admin' ? 'admin' : 'user',
+        passwordHash: p.passwordHash,
+        createdAt: new Date().toISOString(),
+        invitedBy: 'telegram'
+    };
+    store.users.push(account);
+    db.writeDb(store);
+
+    const entry = invites.createInvite({
+        createdBy: String(chatId),
+        role: account.role,
+        username: account.username,
+        email: account.email,
+        userId: account.id,
+        note: `bot:${account.username}`
+    });
+    if (!entry) {
+        return await sendTelegramMessage(`الحساب "${account.username}" اتعمل، بس مش قادر أحفظ الكود. بص على Secert.`, chatId);
+    }
+
+    const hours = Math.max(1, Math.round((Date.parse(entry.expiresAt) - Date.now()) / 3600000));
+    const text = `الحساب "${account.username}" جاهز${account.role === 'admin' ? ' كأدمن' : ' كمستخدم عادي'}.\n\nكود الإنفيت:\n${entry.code}\n\nبيدخل بيه واحد بس، وصالح ${hours} ساعة. اللي هياخده يفتح التطبيق، يدوس «عندي إنفيت»، ويلزق الكود.`;
+    const sent = await sendTelegramMessage(text, chatId, {
+        reply_markup: {
+            inline_keyboard: [
+                [{ text: 'نسخ الكود', copy_text: { text: entry.code } }],
+                [{ text: 'إلغيه', callback_data: `invite:revoke:${entry.code}` }]
+            ]
+        }
+    });
+    if (!sent) {
+        // An older Telegram client that refuses the copy button still gets the code.
+        await sendTelegramMessage(
+            `${text}\n\n(زرار النسخ مش شغال على النسخة دي من تيليجرام، فانسخ الكود من فوق.)`,
+            chatId,
+            { reply_markup: { inline_keyboard: [[{ text: 'إلغيه', callback_data: `invite:revoke:${entry.code}` }]] } }
+        );
+    }
+}
+
 async function runTextCommand(rawText, chatId) {
     const parts = rawText.trim().split(/\s+/);
     const cmd = parts[0].toLowerCase();
     const arg = rawText.slice(parts[0].length).trim();
     const store = db.readDb();
     const ownChat = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(readChatId()) === String(chatId);
-    const OWNER_ONLY = ["/admin", "/backup", "/update", "/restart", "/receive", "/recive", "/check", "/adminre", "/link", "/people", "/remove", "/addall", "/publish", "/block", "/blocked", "/blocks", "/unblock", "/unbind", "/sessions", "/killsession"];
+    const OWNER_ONLY = ["/admin", "/backup", "/update", "/restart", "/receive", "/recive", "/check", "/adminre", "/link", "/people", "/remove", "/addall", "/publish", "/block", "/blocked", "/blocks", "/unblock", "/unbind", "/sessions", "/killsession", "/invite", "/invites"];
     if (!ownChat && OWNER_ONLY.indexOf(cmd) > -1) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
+
+    // An /invite conversation is running: the next lines are its answers, not commands.
+    if (pendingInvite && pendingInvite.chatId === chatId) {
+        const flatAnswer = normArabic(rawText.trim());
+        if (cmd === '/cancel' || /^(الغاء|cancel|بلاش|لأ خلاص)$/.test(flatAnswer)) {
+            pendingInvite = null;
+            return await sendTelegramMessage('اتلغى الإنفيت، ومفيش حاجة اتعملت.', chatId);
+        }
+        if (!cmd.startsWith('/')) return await inviteStep(rawText.trim(), chatId);
+        // He typed another command: drop the conversation and let the command run.
+        pendingInvite = null;
+    }
 
     // "ارفع الأبديت" / "نزل التحديث" - pull the newest APK from GitHub onto this phone.
     const flat = normArabic(rawText);
@@ -1298,32 +1448,36 @@ async function runTextCommand(rawText, chatId) {
             reply_markup: { inline_keyboard: [[{ text: 'رجّع الأصلي', callback_data: 'brand:reset' }]] }
         } : undefined);
     } else if (cmd === '/invite') {
-        try {
-            const invites = require('./invites');
-            const entry = invites.createInvite({ createdBy: String(chatId), note: '' });
-            if (!entry) return await sendTelegramMessage('مش قادر أحفظ الإنفيت، بص على Secert.', chatId);
-            return await sendTelegramMessage(
-                `كود إنفيت جديد:\n${entry.code}\n\nيدخل بيه واحد بس، وبعدها يبقى ميت.`,
-                chatId,
-                { reply_markup: { inline_keyboard: [[{ text: 'إلغيه', callback_data: `invite:revoke:${entry.code}` }]] } }
-            );
-        } catch (err) {
-            return await sendTelegramMessage(`الإنفيت مش شغال: ${err.message}`, chatId);
-        }
+        // The code opens an account, so the account is made here first: name, password,
+        // then whether it is an admin. Nothing is created until the last answer.
+        if (!ownChat) return await sendTelegramMessage('الأمر ده للمالك بس.', chatId);
+        pendingInvite = { chatId: String(chatId), step: 'name', username: '', passwordHash: '', role: 'user', startedAt: Date.now() };
+        return await sendTelegramMessage(
+            'هنعمل حساب جديد بكود إنفيت.\n\n١) اسم الحساب إيه؟ (حروف أو أرقام أو _ . - من غير مسافات)\n\nفي أي وقت: /cancel يلغي.',
+            chatId
+        );
     } else if (cmd === '/invites') {
         try {
             const invites = require('./invites');
             const list = invites.readInvites();
-            const live = list.filter((i) => invites.inviteUsable(i));
-            const used = list.filter((i) => i.usedBy);
+            const live = list.filter((i) => invites.inviteStatus(i) === 'live');
+            const used = list.filter((i) => invites.inviteStatus(i) === 'used');
+            const dead = list.filter((i) => ['revoked', 'expired'].indexOf(invites.inviteStatus(i)) > -1);
             const lines = [`إنفيتات شغالة: ${live.length}`];
-            live.slice(-10).forEach((i) => lines.push(`• ${i.code}`));
+            live.slice(-10).forEach((i) => {
+                const left = i.expiresAt ? Math.max(0, Math.round((Date.parse(i.expiresAt) - Date.now()) / 3600000)) : 0;
+                lines.push(`• ${i.code} → ${i.username || i.email || 'حساب مش معروف'}${i.role === 'admin' ? ' (أدمن)' : ''} • فاضل ${left} ساعة`);
+            });
             if (used.length) {
                 lines.push('', `اتستخدموا: ${used.length}`);
-                used.slice(-5).forEach((i) => lines.push(`• ${i.code} → ${i.usedBy}`));
+                used.slice(-8).forEach((i) => {
+                    lines.push(`• ${i.code} → ${i.usedBy || '؟'} • ${localWhen(i.usedAt)}${i.usedFrom ? ' • ' + i.usedFrom : ''}`);
+                });
             }
+            if (dead.length) lines.push('', `اتلغوا أو خلص وقتهم: ${dead.length}`);
             if (!list.length) lines.push('مفيش ولا إنفيت لسه. اكتب /invite.');
-            return await sendTelegramMessage(lines.join('\n'), chatId);
+            const kb = live.slice(-5).map((i) => [{ text: `إلغاء ${i.code}`, callback_data: `invite:revoke:${i.code}` }]);
+            return await sendTelegramMessage(lines.join('\n').slice(0, 3800), chatId, kb.length ? { reply_markup: { inline_keyboard: kb } } : undefined);
         } catch (err) {
             return await sendTelegramMessage(`مش قادر أقرا الإنفيتات: ${err.message}`, chatId);
         }
@@ -1419,8 +1573,8 @@ function syncBotCommandsMenu() {
             { command: 'killsession', description: 'اقفل جلسة واحدة (مثال: /killsession 1)' },
             { command: 'apk', description: 'ارفع أحدث نسخة من جيتهاب للسيرفر' },
             { command: 'restart', description: 'إعادة تشغيل السيرفر' },
-            { command: 'invite', description: 'كود إنفيت جديد لدخول واحد' },
-            { command: 'invites', description: 'عرض الإنفيتات الشغالة' },
+            { command: 'invite', description: 'حساب جديد بكود إنفيت (اسم، باسورد، أدمن؟)' },
+            { command: 'invites', description: 'الإنفيتات: الشغال، مين استخدمه وامتى' },
             { command: 'settings', description: 'لوحة التحكم: حسابات، لوجو، إصدار' },
             { command: 'logo', description: 'عرض أو تغيير اللوجو (ابعت صورة)' },
             { command: 'people', description: 'قائمة الحسابات' },
