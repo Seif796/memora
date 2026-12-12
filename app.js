@@ -3963,3 +3963,24 @@ async function loadBlockedDevices() {
     scheduleBlink();
     scheduleReact();
 })();
+
+/* ---------------------------------------------------------------
+   A join link (/join/CODE on the server) opens the app with ?invite=CODE,
+   so the person he invited lands on the sign-up form with the code already
+   in the box instead of typing it from the page.
+   --------------------------------------------------------------- */
+(function prefillInviteFromLink() {
+    if (!authInvite || !authInviteBtn) return;
+    let code = '';
+    try {
+        const fromQuery = new URLSearchParams(window.location.search).get('invite');
+        const fromHash = String(window.location.hash || '').replace(/^#/, '');
+        code = String(fromQuery || (/^invite=/i.test(fromHash) ? decodeURIComponent(fromHash.slice(7)) : '') || '')
+            .trim().toUpperCase();
+    } catch (err) {
+        return;
+    }
+    if (!code) return;
+    authInvite.value = code;
+    authInviteBtn.click();
+})();

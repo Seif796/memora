@@ -440,6 +440,22 @@ async function handleBotCommands() {
                                 chatId || undefined
                             ).catch(() => {});
                         }
+                    } else if (action === 'session' && value.startsWith('kill:')) {
+                        const tag = value.slice('kill:'.length);
+                        const killed = killSession(tag);
+                        await tgRequest('answerCallbackQuery', {
+                            callback_query_id: cb.id,
+                            text: killed.ok ? 'اتقفلت' : 'مش موجودة خلاص'
+                        }).catch(() => {});
+                        const chatId = cb.message && cb.message.chat ? String(cb.message.chat.id) : '';
+                        if (chatId) {
+                            await sendTelegramMessage(
+                                killed.ok
+                                    ? `قفلت الجلسة ${tag}${killed.ip ? ' (' + killed.ip + ')' : ''}.`
+                                    : 'الجلسة دي مش موجودة خلاص.',
+                                chatId
+                            );
+                        }
                     } else if (action === 'menu' && value) {
                         await tgRequest('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
                         const chatId = cb.message && cb.message.chat ? String(cb.message.chat.id) : '';
@@ -754,13 +770,69 @@ async function uploadUpdateFromGithub(chatId) {
 
 const IP_ARG_RE = /^(\d{1,3}\.){3}\d{1,3}$/;
 
+// ---- Live sessions -------------------------------------------------------
+// One row per token in the database: the address it came from, the app or browser that
+// asked for it, how old it is, and a short tag so he can kill that one and leave the rest.
+function sessionAge(ms) {
+    if (ms == null || !Number.isFinite(ms)) return 'من غير تاريخ';
+    const mins = Math.floor(ms / 60000);
+    if (mins < 1) return 'دلوقتي';
+    if (mins < 60) return `${mins} د`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours} س`;
+    return `${Math.floor(hours / 24)} يوم`;
+}
+
+function liveSessions(store) {
+    const now = Date.now();
+    const devices = Array.isArray(store.devices) ? store.devices : [];
+    return (Array.isArray(store.sessions) ? store.sessions : [])
+        .filter((s) => s && s.token)
+        .map((s) => {
+            const created = Date.parse(s.createdAt || '');
+            const device = s.deviceId ? devices.find((d) => d.deviceId === s.deviceId) : null;
+            return {
+                tag: db.sessionTag(s.token),
+                token: s.token,
+                createdAt: s.createdAt || '',
+                ageMs: Number.isFinite(created) ? now - created : null,
+                ip: String(s.ip || ''),
+                ua: String(s.ua || ''),
+                deviceId: String(s.deviceId || ''),
+                deviceName: device ? String(device.name || device.deviceId || '') : '',
+                via: String(s.via || '')
+            };
+        })
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+}
+
+function killSession(tag) {
+    const wanted = String(tag || '').trim().toLowerCase();
+    if (!wanted) return { ok: false };
+    const store = db.readDb();
+    const target = (store.sessions || []).find((s) => s && s.token && db.sessionTag(s.token) === wanted);
+    if (!target) return { ok: false };
+    store.sessions = (store.sessions || []).filter((s) => s !== target);
+    // A laptop he signs out is not locked out for good: it gets a fresh token the next time
+    // it asks, so he can let it back in with one tap instead of a new invite.
+    if (target.deviceId) {
+        const device = (store.devices || []).find((d) => d.deviceId === target.deviceId);
+        if (device) {
+            device.token = '';
+            device.tokenClaimed = false;
+        }
+    }
+    db.writeDb(store);
+    return { ok: true, ip: String(target.ip || ''), deviceId: String(target.deviceId || '') };
+}
+
 async function runTextCommand(rawText, chatId) {
     const parts = rawText.trim().split(/\s+/);
     const cmd = parts[0].toLowerCase();
     const arg = rawText.slice(parts[0].length).trim();
     const store = db.readDb();
     const ownChat = typeof isOwnerChat === "function" ? isOwnerChat(chatId) : String(readChatId()) === String(chatId);
-    const OWNER_ONLY = ["/admin", "/backup", "/update", "/restart", "/receive", "/recive", "/check", "/adminre", "/link", "/people", "/remove", "/addall", "/publish", "/block", "/blocked", "/blocks", "/unblock", "/unbind"];
+    const OWNER_ONLY = ["/admin", "/backup", "/update", "/restart", "/receive", "/recive", "/check", "/adminre", "/link", "/people", "/remove", "/addall", "/publish", "/block", "/blocked", "/blocks", "/unblock", "/unbind", "/sessions", "/killsession"];
     if (!ownChat && OWNER_ONLY.indexOf(cmd) > -1) return await sendTelegramMessage("الأمر ده للمالك بس.", chatId);
 
     // "ارفع الأبديت" / "نزل التحديث" - pull the newest APK from GitHub onto this phone.
@@ -785,7 +857,7 @@ async function runTextCommand(rawText, chatId) {
 
     if (cmd === '/start' || cmd === '/menu') {
         await sendTelegramMessage(
-            `Memora Bot Control Menu (Chat ID: ${chatId})\nText Commands:\n/addtask <title> - Add a task\n/done <number> - Mark task done\n/backup - Download DB backup\n/status - Server health & uptime\n/blocked - Blocked IPs\n/block <ip> [minutes] - Block an IP\n/unblock <number|all> - Unblock\n/unbind - Addresses bound to accounts\n/apk - Pull the newest APK from GitHub onto this phone\n/logo - Show or change the app logo (send a photo)\n/settings - Control panel: signup, OTP, logo, users, release\n/people - List accounts\n/deluser <email> - Delete an account (asks first)\n/release - Make a GitHub release (asks first)\n\nOr just say: ارفع الأبديت`,
+            `Memora Bot Control Menu (Chat ID: ${chatId})\nText Commands:\n/addtask <title> - Add a task\n/done <number> - Mark task done\n/backup - Download DB backup\n/status - Server health & uptime\n/blocked - Blocked IPs\n/block <ip> [minutes] - Block an IP\n/unblock <number|all> - Unblock\n/unbind - Addresses bound to accounts\n/sessions - What is signed in right now (IP, app, age)\n/killsession <number> - Sign one of them out\n/apk - Pull the newest APK from GitHub onto this phone\n/logo - Show or change the app logo (send a photo)\n/settings - Control panel: signup, OTP, logo, users, release\n/people - List accounts\n/deluser <email> - Delete an account (asks first)\n/release - Make a GitHub release (asks first)\n\nOr just say: ارفع الأبديت`,
             chatId,
             {
                 reply_markup: {
@@ -1000,6 +1072,48 @@ async function runTextCommand(rawText, chatId) {
             bound.forEach((b, i) => lines.push(`${i + 1}. ${b.ip} - ${b.name}`));
             lines.push('', 'Unbind one with /unbind <number>, or everything with /unbind all.');
             await sendTelegramMessage(lines.join('\n'), chatId);
+        }
+    } else if (cmd === '/sessions') {
+        const list = liveSessions(store);
+        if (!list.length) {
+            await sendTelegramMessage('مفيش جلسات شغالة دلوقتي. أي جهاز بيدخل التطبيق هيتسجل هنا.', chatId);
+        } else {
+            const lines = [`جلسات شغالة: ${list.length}`, ''];
+            list.forEach((s, i) => {
+                const who = [s.deviceName || 'تطبيق', s.ip || 'من غير IP', sessionAge(s.ageMs), s.tag].join(' · ');
+                lines.push(`${i + 1}. ${who}`);
+                if (s.ua) lines.push(`   ${s.ua}`);
+            });
+            lines.push('', 'اقتل واحدة بـ /killsession <رقم> أو من الزراير تحت.');
+            const rows = list.slice(0, 8).map((s, i) => ([{ text: `اقتل ${i + 1} · ${s.tag}`, callback_data: `session:kill:${s.tag}` }]));
+            await sendTelegramMessage(lines.join('\n').slice(0, 3500), chatId, { reply_markup: { inline_keyboard: rows } });
+        }
+    } else if (cmd === '/killsession') {
+        const list = liveSessions(store);
+        const target = (arg.split(/\s+/).filter(Boolean)[0] || '').trim().toLowerCase();
+        if (!target) {
+            await sendTelegramMessage('Usage: /killsession <number from /sessions> or /killsession <tag>', chatId);
+        } else if (/^\d+$/.test(target)) {
+            const idx = parseInt(target, 10) - 1;
+            if (idx < 0 || idx >= list.length) {
+                await sendTelegramMessage(`Usage: /killsession <number between 1 and ${list.length}>. See /sessions for the numbers.`, chatId);
+            } else {
+                const killed = killSession(list[idx].tag);
+                await sendTelegramMessage(
+                    killed.ok
+                        ? `قفلت الجلسة ${list[idx].tag} (${list[idx].ip || 'من غير IP'}). باقي ${Math.max(0, list.length - 1)} جلسة.`
+                        : 'الجلسة دي مش موجودة خلاص.',
+                    chatId
+                );
+            }
+        } else {
+            const killed = killSession(target);
+            await sendTelegramMessage(
+                killed.ok
+                    ? `قفلت الجلسة ${target}. باقي ${Math.max(0, list.length - 1)} جلسة.`
+                    : 'مفيش جلسة بالـ tag ده. بص على /sessions.',
+                chatId
+            );
         }
     } else if (cmd === '/check') {
         const pendingList = [];
@@ -1301,6 +1415,8 @@ function syncBotCommandsMenu() {
             { command: 'blocked', description: 'عرض قائمة عناوين IP المحظورة' },
             { command: 'block', description: 'حظر عنوان IP (مثال: /block 1.2.3.4 30)' },
             { command: 'unblock', description: 'فك الحظر برقم أو الكل (مثال: /unblock 1)' },
+            { command: 'sessions', description: 'الجلسات الشغالة: IP والجهاز ومدة الدخول' },
+            { command: 'killsession', description: 'اقفل جلسة واحدة (مثال: /killsession 1)' },
             { command: 'apk', description: 'ارفع أحدث نسخة من جيتهاب للسيرفر' },
             { command: 'restart', description: 'إعادة تشغيل السيرفر' },
             { command: 'invite', description: 'كود إنفيت جديد لدخول واحد' },
@@ -1315,7 +1431,17 @@ function syncBotCommandsMenu() {
 }
 
 function initTelegramBot() {
-    if (!getBotToken() || botInitialized) return;
+    if (!getBotToken()) {
+        // The token is a secret and it is never in the repo: it comes from Secert/.env or
+        // from the environment. Saying so out loud beats a bot that silently does nothing.
+        console.error(
+            '[Telegram] TELEGRAM_BOT_TOKEN is not set, so the bot is off.\n' +
+            '           Put TELEGRAM_BOT_TOKEN=... in Secert/.env (or export it) and start the server again.\n' +
+            '           The server itself keeps working without it.'
+        );
+        return;
+    }
+    if (botInitialized) return;
     botInitialized = true;
     if (process.env.DISABLE_TELEGRAM_POLLING === 'true') {
         console.log('[Telegram] Polling disabled (send-only mode).');

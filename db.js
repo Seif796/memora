@@ -69,7 +69,14 @@ function writeDb(data) {
     fs.renameSync(tmp, DB_PATH);
 }
 
+// A short tag for a session token: enough to name a session in Telegram, never the token
+// itself. The server stores the token, the bot shows the tag, and killing one is a lookup.
+function sessionTag(token) {
+    return require('node:crypto').createHash('sha256').update(String(token || '')).digest('hex').slice(0, 8);
+}
+
 module.exports = {
     readDb,
-    writeDb
+    writeDb,
+    sessionTag
 };
