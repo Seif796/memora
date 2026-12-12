@@ -793,6 +793,45 @@ const blockedIps = new Map(); // ip -> block entry, mirrored into Secert/memora-
 // OTP brute-force limit: 5 wrong tries per phone, then the code is burned.
 const otpAttempts = new Map();
 
+// Invite sign-in limit: a code is short and typed by hand, so it has to survive being
+// guessed at. Ten tries per address per ten minutes, plus a global cap so a bot spread over
+// many addresses still cannot spray codes. In memory, like the other throttles: no deps.
+const INVITE_WINDOW_MS = 10 * 60 * 1000;
+const INVITE_MAX_PER_IP = 10;
+const INVITE_MAX_GLOBAL = 100;
+const inviteAttempts = new Map(); // ip -> [ms, ...] inside the window
+let inviteGlobalAttempts = []; // every try inside the window, any address
+const INVITE_REJECTED_MESSAGE = 'الكود ده مش صح أو مش شغال. كلّم اللي بعتلك الكود يجيبلك واحد جديد.';
+const INVITE_THROTTLED_MESSAGE = 'جرّبت كتير. استنى شوية وجرّب تاني.';
+
+function pruneInviteAttempts(now) {
+    const cutoff = now - INVITE_WINDOW_MS;
+    for (const [ip, list] of inviteAttempts) {
+        const kept = list.filter((ms) => ms > cutoff);
+        if (kept.length) inviteAttempts.set(ip, kept);
+        else inviteAttempts.delete(ip);
+    }
+    inviteGlobalAttempts = inviteGlobalAttempts.filter((ms) => ms > cutoff);
+}
+
+// '' when this try may go ahead, otherwise which cap it hit.
+function inviteLimitReached(ip, now) {
+    pruneInviteAttempts(now);
+    if ((inviteAttempts.get(ip) || []).length >= INVITE_MAX_PER_IP) return 'ip';
+    if (inviteGlobalAttempts.length >= INVITE_MAX_GLOBAL) return 'global';
+    return '';
+}
+
+function noteInviteAttempt(ip, now) {
+    const list = inviteAttempts.get(ip) || [];
+    list.push(now);
+    inviteAttempts.set(ip, list);
+    inviteGlobalAttempts.push(now);
+}
+
+// Old tries fall out on their own even when nobody asks again.
+setInterval(() => pruneInviteAttempts(Date.now()), 60 * 1000).unref();
+
 // ---- who is calling -----------------------------------------------------
 // A forwarded header is only believed when it came from a proxy on this machine: the
 // Cloudflare tunnel and any local proxy connect over loopback. A device on the Wi-Fi
@@ -1761,17 +1800,31 @@ function mergeDb(local, remote) {
     // was made in the bot, and this is how that account gets in. No name, no password, and
     // nothing is created here.
     if (req.method === 'POST' && pathname === '/api/auth/invite') {
+        const inviteIp = getClientIp(req);
         try {
+            // A burst of guesses is refused before a code is even looked at. Logged, because
+            // a burst here is somebody fishing rather than a person mistyping.
+            const limitHit = inviteLimitReached(inviteIp, Date.now());
+            if (limitHit) {
+                console.warn(`[Invite] ${limitHit} limit hit by ${inviteIp}`);
+                logEvent('invite-login-throttled', null, `${limitHit} ${inviteIp}`);
+                return sendJson(res, 429, { error: INVITE_THROTTLED_MESSAGE });
+            }
+            noteInviteAttempt(inviteIp, Date.now());
+
             const body = await readBody(req);
             const code = normalizeInviteCode(body.code);
             if (!code) return sendJson(res, 400, { error: 'اكتب كود الإنفيت.' });
 
             const invite = findInvite(readInvites(), code);
             const status = inviteStatus(invite);
-            if (status === 'missing') return sendJson(res, 404, { error: 'الكود ده مش صح. اتأكد منه وجرّب تاني.' });
-            if (status === 'used') return sendJson(res, 409, { error: 'الكود ده اتستخدم خلاص. كلّم اللي بعتلك الكود يجيبلك واحد جديد.' });
-            if (status === 'revoked') return sendJson(res, 410, { error: 'الكود ده اتلغى. كلّم اللي بعتلك الكود يجيبلك واحد جديد.' });
-            if (status === 'expired') return sendJson(res, 410, { error: 'الكود ده خلص وقته. كلّم اللي بعتلك الكود يجيبلك واحد جديد.' });
+            // Unknown, used, revoked and expired are one answer to the caller: a wrong guess
+            // must look exactly like a real code that is spent, or the reply tells whoever is
+            // guessing that they found one. Only the log says which it was.
+            if (status !== 'live') {
+                logEvent('invite-login-failed', null, `${status} ${inviteIp} ${code}`);
+                return sendJson(res, 404, { error: INVITE_REJECTED_MESSAGE });
+            }
 
             const data = db.readDb();
             const users = Array.isArray(data.users) ? data.users : [];
@@ -1779,7 +1832,10 @@ function mergeDb(local, remote) {
             const user = users.find((u) => invite.userId !== null && invite.userId !== undefined && String(u.id) === String(invite.userId))
                 || (wantedName ? users.find((u) => String(u.username || '').trim().toLowerCase() === wantedName) : null)
                 || (invite.email ? users.find((u) => String(u.email || '').trim().toLowerCase() === String(invite.email).trim().toLowerCase()) : null);
-            if (!user) return sendJson(res, 404, { error: 'الحساب اللي الكود ده بيفتحه مش موجود على السيرفر. كلّم اللي بعتلك الكود.' });
+            if (!user) {
+                logEvent('invite-login-failed', null, `no-account ${inviteIp} ${invite.code}`);
+                return sendJson(res, 404, { error: INVITE_REJECTED_MESSAGE });
+            }
             if (user.blocked || user.banned) return sendJson(res, 403, { error: 'الحساب ده موقوف.' });
 
             const meta = sessionMeta(req);
@@ -1788,8 +1844,12 @@ function mergeDb(local, remote) {
                 ip: meta.ip,
                 device: meta.ua
             });
-            // Two phones racing for one code: the first write wins, the other is told.
-            if (!spent.ok) return sendJson(res, 409, { error: 'الكود ده اتستخدم خلاص.' });
+            // Two phones racing for one code: the first write wins, the other gets the same
+            // flat answer as any dead code, so the race says nothing either.
+            if (!spent.ok) {
+                logEvent('invite-login-failed', null, `race-${spent.reason || 'write'} ${inviteIp} ${invite.code}`);
+                return sendJson(res, 404, { error: INVITE_REJECTED_MESSAGE });
+            }
 
             const token = crypto.randomBytes(24).toString('hex');
             data.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString(), via: 'invite', ...meta });
@@ -1806,7 +1866,11 @@ function mergeDb(local, remote) {
 
             return sendJson(res, 200, { token, user: publicUser(user), deviceToken });
         } catch (err) {
-            return sendJson(res, 400, { error: err.message });
+            // Nothing internal goes back to the caller: a stack or a file path in the reply is
+            // a map of the server. The detail is kept where only the owner can read it.
+            console.error('[Invite]', err && err.message);
+            logEvent('invite-login-error', null, `${inviteIp} ${(err && err.message) || err}`);
+            return sendJson(res, 500, { error: 'حصلت مشكلة في السيرفر. جرّب تاني بعد شوية.' });
         }
     }
 
